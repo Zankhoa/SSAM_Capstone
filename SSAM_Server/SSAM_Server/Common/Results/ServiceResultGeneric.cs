@@ -1,5 +1,3 @@
-using SSAM_Server.DTOs;
-
 namespace SSAM_Server.Common;
 
 public class ServiceResult<T> : ServiceResult
@@ -17,10 +15,7 @@ public class ServiceResult<T> : ServiceResult
     public new static ServiceResult<T> ValidationFailure(Dictionary<string, string[]> errors, string message = "Data Validation Error") =>
         Validation(errors, message);
 
-    public static ServiceResult<T> VersionConflict(string message, object current) =>
-        FromError(ServiceResult.VersionConflict(current, message));
-
-    public static ServiceResult<T> FromError(ServiceResultDto error) =>
+    public static ServiceResult<T> FromError(ServiceResult error) =>
         new()
         {
             IsSuccess = false,
@@ -28,10 +23,7 @@ public class ServiceResult<T> : ServiceResult
             ErrorCode = error.ErrorCode,
             ErrorMessage = error.ErrorMessage,
             Errors = error.Errors,
-            RequiredPermission = error.RequiredPermission,
-            WorkflowIssues = error.WorkflowIssues,
-            Current = error.Current,
-            UnmetCriteria = error.UnmetCriteria
+            Metadata = error.Metadata
         };
 
     public new static ServiceResult<T> Validation(Dictionary<string, string[]> errors, string message = "Data Validation Error") =>
@@ -40,10 +32,7 @@ public class ServiceResult<T> : ServiceResult
     public new static ServiceResult<T> BadRequest(string code, string message) =>
         Failure(StatusCodes.Status400BadRequest, code, message);
 
-    public new static ServiceResult<T> WorkflowInvalid(object workflowIssues, string message = "Cấu hình workflow chưa hợp lệ.") =>
-        FromError(ServiceResult.WorkflowInvalid(workflowIssues, message));
-
-    public new static ServiceResult<T> Unauthorized(string message = "Email or password incorrect") =>
+    public new static ServiceResult<T> Unauthorized(string message = "Unauthorized.") =>
         Failure(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", message);
 
     public new static ServiceResult<T> Forbidden(string code, string message, string? requiredPermission = null) =>
@@ -60,9 +49,6 @@ public class ServiceResult<T> : ServiceResult
 
     public new static ServiceResult<T> Conflict(string code, string message, Dictionary<string, string[]>? errors = null) =>
         Failure(StatusCodes.Status409Conflict, code, message, errors);
-
-    public new static ServiceResult<T> VersionConflict(object current, string message = "Người khác vừa lưu trang này.") =>
-        FromError(ServiceResult.VersionConflict(current, message));
 
     public new static ServiceResult<T> Failure(int statusCode, string code, string message, Dictionary<string, string[]>? errors = null) =>
         new()

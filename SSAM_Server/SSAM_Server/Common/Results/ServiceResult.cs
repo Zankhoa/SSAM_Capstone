@@ -1,9 +1,14 @@
-using SSAM_Server.DTOs;
-
 namespace SSAM_Server.Common;
 
-public class ServiceResult : ServiceResultDto
+public class ServiceResult
 {
+    public bool IsSuccess { get; set; }
+    public int StatusCode { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? ErrorMessage { get; set; }
+    public Dictionary<string, string[]>? Errors { get; set; }
+    public Dictionary<string, object?>? Metadata { get; set; }
+
     public static ServiceResult Ok() => new() { IsSuccess = true, StatusCode = StatusCodes.Status200OK };
     public static ServiceResult Success() => Ok();
     public static ServiceResult NoContent() => new() { IsSuccess = true, StatusCode = StatusCodes.Status204NoContent };
@@ -23,17 +28,7 @@ public class ServiceResult : ServiceResultDto
     public static ServiceResult BadRequest(string code, string message) =>
         Failure(StatusCodes.Status400BadRequest, code, message);
 
-    public static ServiceResult WorkflowInvalid(object workflowIssues, string message = "Cấu hình workflow chưa hợp lệ.") =>
-        new()
-        {
-            IsSuccess = false,
-            StatusCode = StatusCodes.Status400BadRequest,
-            ErrorCode = "WORKFLOW_INVALID",
-            ErrorMessage = message,
-            WorkflowIssues = workflowIssues
-        };
-
-    public static ServiceResult Unauthorized(string message = "Email or password incorrect") =>
+    public static ServiceResult Unauthorized(string message = "Unauthorized.") =>
         Failure(StatusCodes.Status401Unauthorized, "UNAUTHORIZED", message);
 
     public static ServiceResult Forbidden(string code, string message, string? requiredPermission = null) =>
@@ -43,7 +38,9 @@ public class ServiceResult : ServiceResultDto
             StatusCode = StatusCodes.Status403Forbidden,
             ErrorCode = code,
             ErrorMessage = message,
-            RequiredPermission = requiredPermission
+            Metadata = requiredPermission is null
+                ? null
+                : new Dictionary<string, object?> { ["requiredPermission"] = requiredPermission }
         };
 
     public static ServiceResult ForbiddenPermission(string requiredPermission, string? message = null) =>
@@ -60,16 +57,6 @@ public class ServiceResult : ServiceResultDto
 
     public static ServiceResult Conflict(string code, string message, Dictionary<string, string[]>? errors = null) =>
         Failure(StatusCodes.Status409Conflict, code, message, errors);
-
-    public static ServiceResult VersionConflict(object current, string message = "Người khác vừa lưu trang này.") =>
-        new()
-        {
-            IsSuccess = false,
-            StatusCode = StatusCodes.Status409Conflict,
-            ErrorCode = "VERSION_CONFLICT",
-            ErrorMessage = message,
-            Current = current
-        };
 
     public static ServiceResult Failure(int statusCode, string code, string message, Dictionary<string, string[]>? errors = null) =>
         new()

@@ -1,4 +1,4 @@
-namespace SSAM_Server.Configurations;
+namespace SSAM_Server.Common.Options;
 
 public class AiOptions
 {
