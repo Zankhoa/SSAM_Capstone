@@ -71,8 +71,9 @@ public class ProjectRepository : IProjectRepository
             .AsNoTracking()
             .Include(pm => pm.User)
             .Include(pm => pm.Role)
-            .Where(pm => pm.ProjectId == projectId && pm.IsActive)
-            .OrderBy(pm => pm.JoinedAt)
+            .Where(pm => pm.ProjectId == projectId)
+            .OrderByDescending(pm => pm.IsActive)
+            .ThenBy(pm => pm.JoinedAt)
             .ToListAsync(ct);
 
         var userIds = members.Select(m => m.UserId).ToList();
@@ -105,7 +106,7 @@ public class ProjectRepository : IProjectRepository
             .AsNoTracking()
             .Include(x => x.User)
             .Include(x => x.Role)
-            .FirstOrDefaultAsync(x => x.ProjectId == projectId && x.UserId == userId && x.IsActive, ct);
+            .FirstOrDefaultAsync(x => x.ProjectId == projectId && x.UserId == userId, ct);
 
         if (pm == null)
             return null;
@@ -487,7 +488,22 @@ public class ProjectRepository : IProjectRepository
             await _db.SaveChangesAsync(ct);
         }
 
+        // Clear unique-indexed fields (IsInitial, Name) on kept statuses first so
+        // reordering, changing the Start status, or swapping names cannot trip
+        // UQ_WorkflowStatuses_Phase_Initial / UQ_WorkflowStatuses_Phase_Name mid-save.
+        var keptStatuses = existingStatuses.Where(s => keepIds.Contains(s.Id)).ToList();
+        if (keptStatuses.Count > 0)
+        {
+            foreach (var kept in keptStatuses)
+            {
+                kept.IsInitial = false;
+                kept.Name = $"__tmp_{kept.Id}";
+            }
+            await _db.SaveChangesAsync(ct);
+        }
+
         var idByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+        var createdByKey = new List<(string Key, WorkflowStatus Entity)>();
         for (int i = 0; i < statuses.Count; i++)
         {
             var s = statuses[i];
@@ -505,7 +521,6 @@ public class ProjectRepository : IProjectRepository
                 tracked.IsInitial = s.IsInitial;
                 tracked.Position = i + 1;
                 tracked.IsActive = isActive;
-                await _db.SaveChangesAsync(ct);
                 idByKey[tracked.Id.ToString()] = tracked.Id;
             }
             else
@@ -523,9 +538,14 @@ public class ProjectRepository : IProjectRepository
                     IsActive = isActive
                 };
                 await _db.WorkflowStatuses.AddAsync(created, ct);
-                await _db.SaveChangesAsync(ct);
-                idByKey[s.EffectiveKey] = created.Id;
+                createdByKey.Add((s.EffectiveKey, created));
             }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        foreach (var (key, entity) in createdByKey)
+        {
+            idByKey[key] = entity.Id;
         }
 
         foreach (var t in transitions)
@@ -815,6 +835,7 @@ public class ProjectRepository : IProjectRepository
                     Code = department.Code
                 }
                 : null,
+            Status = pm.IsActive ? "ACTIVE" : "DEACTIVATED",
             JoinedAt = pm.JoinedAt
         };
     }

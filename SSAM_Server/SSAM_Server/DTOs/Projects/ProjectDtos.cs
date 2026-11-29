@@ -318,6 +318,9 @@ public class ProjectMemberDto : UserRefDto
     [JsonPropertyName("workspaceRole")]
     public RoleRefDto WorkspaceRole { get; set; } = null!;
 
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "ACTIVE";
+
     [JsonPropertyName("joinedAt")]
     public DateTime JoinedAt { get; set; }
 }
@@ -338,6 +341,12 @@ public class UpdateProjectMemberRoleRequestDto
 {
     [JsonPropertyName("roleId")]
     public long RoleId { get; set; }
+}
+
+public class UpdateProjectMemberStatusRequestDto
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
 }
 
 // --- Workflow (§12) ---

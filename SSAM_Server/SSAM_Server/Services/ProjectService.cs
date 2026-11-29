@@ -187,6 +187,16 @@ public class ProjectService : IProjectService
             {
                 errors[$"phases[{i}].exitCriteria"] = new[] { "Tiêu chí hoàn tất giai đoạn không hợp lệ." };
             }
+
+            var stList = phases[i].Statuses ?? new List<StatusInputDto>();
+            if (stList.Any(s => (s.Name ?? string.Empty).Trim().Length > 100))
+            {
+                errors[$"phases[{i}].statuses"] = new[] { "Tên trạng thái tối đa 100 ký tự." };
+            }
+            else if (stList.Any(s => !string.IsNullOrWhiteSpace(s.Description) && s.Description.Trim().Length > 500))
+            {
+                errors[$"phases[{i}].statuses"] = new[] { "Mô tả trạng thái tối đa 500 ký tự." };
+            }
         }
 
         if (errors.Count > 0)
@@ -211,7 +221,16 @@ public class ProjectService : IProjectService
         }
 
         if (allIssues.Count > 0)
-            return ServiceResult<ProjectDto>.WorkflowInvalid(allIssues);
+        {
+            return ServiceResult<ProjectDto>.FromError(new ServiceResult
+            {
+                IsSuccess = false,
+                StatusCode = StatusCodes.Status400BadRequest,
+                ErrorCode = "WORKFLOW_INVALID",
+                ErrorMessage = "Cấu hình workflow chưa hợp lệ.",
+                Metadata = new Dictionary<string, object?> { ["workflowIssues"] = allIssues }
+            });
+        }
 
         var members = request.Members ?? new List<ProjectMemberInputDto>();
         foreach (var m in members)
@@ -468,11 +487,16 @@ public class ProjectService : IProjectService
         if (userId == null)
             return ServiceResult<ItemsDto<ProjectMemberDto>>.Unauthorized("Your session is invalid or has expired.");
 
-        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, PermissionKeys.ProjectView, ct);
+        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, null, ct);
         if (!auth.IsSuccess)
             return ServiceResult<ItemsDto<ProjectMemberDto>>.FromError(auth);
 
         var access = auth.Data!;
+        if (!access.Permissions.Contains(PermissionKeys.ProjectView) &&
+            !access.Permissions.Contains(PermissionKeys.ProjectMemberManage))
+        {
+            return ServiceResult<ItemsDto<ProjectMemberDto>>.ForbiddenPermission(PermissionKeys.ProjectView);
+        }
         var items = await _projectRepository.ListMembersAsync(projectId, access.Project.WorkspaceId, ct);
         return ServiceResult<ItemsDto<ProjectMemberDto>>.Ok(new ItemsDto<ProjectMemberDto>(items));
     }
@@ -624,14 +648,65 @@ public class ProjectService : IProjectService
         return ServiceResult<ProjectMemberDto>.Ok(dto!);
     }
 
+    public async Task<ServiceResult<ProjectMemberDto>> UpdateMemberStatusAsync(
+        long projectId,
+        long targetUserId,
+        UpdateProjectMemberStatusRequestDto request,
+        CancellationToken ct = default)
+    {
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
+            return ServiceResult<ProjectMemberDto>.Unauthorized("Your session is invalid or has expired.");
+
+        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, PermissionKeys.ProjectMemberManage, ct);
+        if (!auth.IsSuccess)
+            return ServiceResult<ProjectMemberDto>.FromError(auth);
+
+        var access = auth.Data!;
+        var writable = EnsureProjectWritable(access.Workspace, access.Project);
+        if (!writable.IsSuccess)
+            return ServiceResult<ProjectMemberDto>.FromError(writable);
+
+        var normalized = (request.Status ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized is not ("ACTIVE" or "DEACTIVATED"))
+            return ServiceResult<ProjectMemberDto>.BadRequest("INVALID_STATUS", "Trạng thái phải là ACTIVE hoặc DEACTIVATED.");
+
+        var targetActive = normalized == "ACTIVE";
+        if (targetUserId == userId.Value && !targetActive)
+            return ServiceResult<ProjectMemberDto>.Conflict("CANNOT_DEACTIVATE_SELF", "Không thể tự vô hiệu hoá chính mình trong dự án.");
+
+        var member = await _projectRepository.GetMemberRecordAsync(projectId, targetUserId, ct);
+        if (member == null)
+            return ServiceResult<ProjectMemberDto>.NotFound("Không tìm thấy dữ liệu.");
+
+        if (!targetActive && member.IsActive && member.Role.Code == CompanyRoleCodes.ProjectManager)
+        {
+            var pmCount = await _projectRepository.CountActiveProjectManagersAsync(projectId, ct);
+            if (pmCount <= 1)
+                return ServiceResult<ProjectMemberDto>.Conflict("LAST_PROJECT_MANAGER", "Dự án phải còn ít nhất 1 Project Manager.");
+        }
+
+        member.IsActive = targetActive;
+        var trackedProject = await _projectRepository.GetByIdAsync(projectId, ct);
+        if (trackedProject != null)
+            trackedProject.UpdatedAt = _clock.GetUtcNow().UtcDateTime;
+
+        await _projectRepository.SaveChangesAsync(ct);
+
+        var dto = await _projectRepository.GetMemberDtoAsync(projectId, access.Project.WorkspaceId, targetUserId, ct);
+        return ServiceResult<ProjectMemberDto>.Ok(dto!);
+    }
+
     public async Task<ServiceResult> RemoveMemberAsync(long projectId, long targetUserId, CancellationToken ct = default)
     {
         var userId = _currentUser.UserIdOrNull;
         if (userId == null)
             return ServiceResult.Unauthorized("Your session is invalid or has expired.");
 
-        var requiredPerm = targetUserId == userId.Value ? null : PermissionKeys.ProjectMemberManage;
-        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, requiredPerm, ct);
+        if (targetUserId == userId.Value)
+            return ServiceResult.Forbidden("CANNOT_LEAVE_PROJECT", "Không thể tự rời khỏi dự án.");
+
+        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, PermissionKeys.ProjectMemberManage, ct);
         if (!auth.IsSuccess)
             return auth;
 
@@ -672,6 +747,14 @@ public class ProjectService : IProjectService
         if (!auth.IsSuccess)
             return ServiceResult<WorkflowDto>.FromError(auth);
 
+        var perms = auth.Data!.Permissions;
+        if (!perms.Contains(PermissionKeys.ProjectWorkflowView) &&
+            !perms.Contains(PermissionKeys.ProjectWorkflowManage) &&
+            !perms.Contains(PermissionKeys.ProjectWorkflowTransitionManage))
+        {
+            return ServiceResult<WorkflowDto>.ForbiddenPermission(PermissionKeys.ProjectWorkflowView);
+        }
+
         var dto = await _projectRepository.BuildWorkflowDtoAsync(auth.Data!.Project, ct);
         return ServiceResult<WorkflowDto>.Ok(dto);
     }
@@ -702,6 +785,15 @@ public class ProjectService : IProjectService
             return ServiceResult<PhaseDto>.Validation(new Dictionary<string, string[]>
             {
                 ["name"] = new[] { "Tên phase từ 1 đến 100 ký tự" }
+            });
+        }
+
+        var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        if (description != null && description.Length > 1000)
+        {
+            return ServiceResult<PhaseDto>.Validation(new Dictionary<string, string[]>
+            {
+                ["description"] = new[] { "Mô tả phase tối đa 1000 ký tự" }
             });
         }
 
@@ -832,7 +924,17 @@ public class ProjectService : IProjectService
         }
 
         if (request.DescriptionSpecified)
-            phase.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        {
+            var trimmedDesc = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+            if (trimmedDesc != null && trimmedDesc.Length > 1000)
+            {
+                return ServiceResult<WorkflowDto>.Validation(new Dictionary<string, string[]>
+                {
+                    ["description"] = new[] { "Mô tả phase tối đa 1000 ký tự" }
+                });
+            }
+            phase.Description = trimmedDesc;
+        }
 
         if (request.ExitCriteria != null)
         {
@@ -907,11 +1009,16 @@ public class ProjectService : IProjectService
         if (userId == null)
             return ServiceResult<PhaseDto>.Unauthorized("Your session is invalid or has expired.");
 
-        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, PermissionKeys.ProjectWorkflowManage, ct);
+        var auth = await _permissionService.RequireProjectAsync(userId.Value, projectId, null, ct);
         if (!auth.IsSuccess)
             return ServiceResult<PhaseDto>.FromError(auth);
 
         var access = auth.Data!;
+        var canManageStatuses = access.Permissions.Contains(PermissionKeys.ProjectWorkflowManage);
+        var canManageTransitions = access.Permissions.Contains(PermissionKeys.ProjectWorkflowTransitionManage);
+        if (!canManageStatuses && !canManageTransitions)
+            return ServiceResult<PhaseDto>.ForbiddenPermission(PermissionKeys.ProjectWorkflowManage);
+
         var writable = EnsureProjectWritable(access.Workspace, access.Project);
         if (!writable.IsSuccess)
             return ServiceResult<PhaseDto>.FromError(writable);
@@ -923,6 +1030,15 @@ public class ProjectService : IProjectService
         var statuses = request.Statuses ?? new List<StatusInputDto>();
         var transitions = request.Transitions ?? new List<TransitionInputDto>();
 
+        var existingPhaseDto = await _projectRepository.BuildPhaseDtoAsync(phaseId, ct);
+        var statusesChanged = HasStatusesChanged(existingPhaseDto.Statuses, statuses);
+        if (statusesChanged && !canManageStatuses)
+            return ServiceResult<PhaseDto>.ForbiddenPermission(PermissionKeys.ProjectWorkflowManage);
+
+        var transitionsChanged = HasTransitionsChanged(existingPhaseDto.Transitions, transitions);
+        if (transitionsChanged && !canManageTransitions)
+            return ServiceResult<PhaseDto>.ForbiddenPermission(PermissionKeys.ProjectWorkflowTransitionManage);
+
         var existingStatuses = await _projectRepository.ListStatusesByPhaseAsync(phaseId, ct);
         var existingStatusIds = existingStatuses.Select(s => s.Id).ToHashSet();
 
@@ -930,6 +1046,10 @@ public class ProjectService : IProjectService
         {
             if (s.StatusId.HasValue && !existingStatusIds.Contains(s.StatusId.Value))
                 return ServiceResult<PhaseDto>.NotFound("Không tìm thấy dữ liệu.");
+            if ((s.Name ?? string.Empty).Trim().Length > 100)
+                return ServiceResult<PhaseDto>.Validation(new Dictionary<string, string[]> { ["statuses"] = new[] { "Tên trạng thái tối đa 100 ký tự." } });
+            if (!string.IsNullOrWhiteSpace(s.Description) && s.Description.Trim().Length > 500)
+                return ServiceResult<PhaseDto>.Validation(new Dictionary<string, string[]> { ["statuses"] = new[] { "Mô tả trạng thái tối đa 500 ký tự." } });
         }
 
         var keepStatusIds = statuses
@@ -963,7 +1083,16 @@ public class ProjectService : IProjectService
 
         var issues = WorkflowValidator.ValidatePhaseWorkflow(statuses, transitions, 0);
         if (issues.Count > 0)
-            return ServiceResult<PhaseDto>.WorkflowInvalid(issues);
+        {
+            return ServiceResult<PhaseDto>.FromError(new ServiceResult
+            {
+                IsSuccess = false,
+                StatusCode = StatusCodes.Status400BadRequest,
+                ErrorCode = "WORKFLOW_INVALID",
+                ErrorMessage = "Cấu hình workflow chưa hợp lệ.",
+                Metadata = new Dictionary<string, object?> { ["workflowIssues"] = issues }
+            });
+        }
 
         return await _projectRepository.ExecuteInTransactionAsync(async innerCt =>
         {
@@ -979,6 +1108,51 @@ public class ProjectService : IProjectService
             var dto = await _projectRepository.BuildPhaseDtoAsync(phaseId, innerCt);
             return ServiceResult<PhaseDto>.Ok(dto);
         }, ct);
+    }
+
+    private static bool HasStatusesChanged(IReadOnlyList<WorkflowStatusDto> existing, IReadOnlyList<StatusInputDto> submitted)
+    {
+        if (existing.Count != submitted.Count)
+            return true;
+
+        var orderedExisting = existing.OrderBy(s => s.Position).ToList();
+        for (var i = 0; i < orderedExisting.Count; i++)
+        {
+            var e = orderedExisting[i];
+            var s = submitted[i];
+            if (s.StatusId != e.StatusId) return true;
+            if (!string.Equals((s.Name ?? string.Empty).Trim(), e.Name, StringComparison.Ordinal)) return true;
+            if (!string.Equals(string.IsNullOrWhiteSpace(s.Description) ? null : s.Description.Trim(), e.Description, StringComparison.Ordinal)) return true;
+            if (!string.Equals((s.Category ?? string.Empty).Trim(), e.Category, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.Equals(s.Color, e.Color, StringComparison.OrdinalIgnoreCase)) return true;
+            if (s.IsInitial != e.IsInitial) return true;
+            if ((s.IsActive ?? true) != e.IsActive) return true;
+        }
+        return false;
+    }
+
+    private static bool HasTransitionsChanged(IReadOnlyList<WorkflowTransitionDto> existing, IReadOnlyList<TransitionInputDto> submitted)
+    {
+        if (existing.Count != submitted.Count)
+            return true;
+
+        static string Normalize(string fromKey, string toKey, bool reqComment, IEnumerable<long>? roles)
+        {
+            var sortedRoles = (roles ?? Enumerable.Empty<long>()).Distinct().OrderBy(x => x);
+            return $"{fromKey}->{toKey}:{reqComment}:[{string.Join(',', sortedRoles)}]";
+        }
+
+        var existingSet = existing
+            .Select(t => Normalize(t.FromStatusId.ToString(), t.ToStatusId.ToString(), t.RequireComment, t.AllowedRoles.Select(r => r.RoleId)))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        var submittedSet = submitted
+            .Select(t => Normalize(t.FromKey, t.ToKey, t.RequireComment, t.AllowedRoleIds))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        return !existingSet.SequenceEqual(submittedSet, StringComparer.Ordinal);
     }
 
     public async Task<ServiceResult<WorkflowDto>> CompletePhaseAsync(
@@ -1031,7 +1205,7 @@ public class ProjectService : IProjectService
                     StatusCode = StatusCodes.Status409Conflict,
                     ErrorCode = "PHASE_GATE_UNMET",
                     ErrorMessage = "Giai đoạn chưa đạt đủ tiêu chí hoàn tất. Vui lòng hoàn thành các điều kiện hoặc nhập lý do bỏ qua.",
-                    UnmetCriteria = unmet
+                    Metadata = new Dictionary<string, object?> { ["unmetCriteria"] = unmet }
                 };
             }
 

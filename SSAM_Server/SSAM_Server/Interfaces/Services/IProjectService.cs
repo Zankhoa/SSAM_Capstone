@@ -19,6 +19,7 @@ public interface IProjectService
     Task<ServiceResult<ItemsDto<ProjectMemberCandidateDto>>> ListMemberCandidatesAsync(long projectId, string? search, CancellationToken ct = default);
     Task<ServiceResult<ItemsDto<ProjectMemberDto>>> AddMembersAsync(long projectId, AddProjectMembersRequestDto request, CancellationToken ct = default);
     Task<ServiceResult<ProjectMemberDto>> UpdateMemberRoleAsync(long projectId, long targetUserId, UpdateProjectMemberRoleRequestDto request, CancellationToken ct = default);
+    Task<ServiceResult<ProjectMemberDto>> UpdateMemberStatusAsync(long projectId, long targetUserId, UpdateProjectMemberStatusRequestDto request, CancellationToken ct = default);
     Task<ServiceResult> RemoveMemberAsync(long projectId, long targetUserId, CancellationToken ct = default);
 
     Task<ServiceResult<WorkflowDto>> GetWorkflowAsync(long projectId, CancellationToken ct = default);

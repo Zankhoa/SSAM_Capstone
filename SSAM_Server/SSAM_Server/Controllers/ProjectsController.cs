@@ -146,6 +146,18 @@ public class ProjectsController : ControllerBase
         return result.ToActionResult(this);
     }
 
+    [HttpPatch("projects/{projectId:long}/members/{userId:long}/status")]
+    [ProducesResponseType(typeof(ProjectMemberDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateMemberStatus(
+        long projectId,
+        long userId,
+        [FromBody] UpdateProjectMemberStatusRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _projectService.UpdateMemberStatusAsync(projectId, userId, request, cancellationToken);
+        return result.ToActionResult(this);
+    }
+
     [HttpDelete("projects/{projectId:long}/members/{userId:long}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> RemoveMember(long projectId, long userId, CancellationToken cancellationToken)
