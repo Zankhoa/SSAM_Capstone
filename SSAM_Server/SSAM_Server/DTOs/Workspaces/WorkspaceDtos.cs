@@ -122,6 +122,9 @@ public class WorkspaceMemberDto : UserRefDto
     [JsonPropertyName("companyRole")]
     public RoleRefDto CompanyRole { get; set; } = null!;
 
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "ACTIVE";
+
     [JsonPropertyName("joinedAt")]
     public DateTime JoinedAt { get; set; }
 }
@@ -145,4 +148,10 @@ public class UpdateWorkspaceMemberRoleRequestDto
 {
     [JsonPropertyName("roleId")]
     public long RoleId { get; set; }
+}
+
+public class UpdateWorkspaceMemberStatusRequestDto
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
 }

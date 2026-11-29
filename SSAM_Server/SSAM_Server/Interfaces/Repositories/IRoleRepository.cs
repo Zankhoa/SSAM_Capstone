@@ -10,6 +10,7 @@ public interface IRoleRepository
     Task<bool> RoleNameExistsAsync(long companyId, string name, long? excludeRoleId = null, CancellationToken ct = default);
     Task<bool> RoleCodeExistsAsync(long companyId, string code, long? excludeRoleId = null, CancellationToken ct = default);
     Task<List<Permission>> GetPermissionsByCodesAsync(IEnumerable<string> codes, CancellationToken ct = default);
+    Task<List<PermissionDto>> ListPermissionsAsync(string? scope, CancellationToken ct = default);
     Task<Dictionary<long, int>> GetMemberCountsAsync(long companyId, IEnumerable<CompanyRole> roles, CancellationToken ct = default);
     Task<int> GetSingleRoleMemberCountAsync(CompanyRole role, CancellationToken ct = default);
     Task<List<RoleMemberDto>> GetRoleMembersAsync(CompanyRole role, CancellationToken ct = default);

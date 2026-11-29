@@ -7,6 +7,7 @@ namespace SSAM_Server.Interfaces.Repositories;
 public interface IProjectRepository
 {
     Task<Project?> GetByIdAsync(long projectId, CancellationToken ct = default);
+    Task<bool?> GetAiEnabledAsync(long projectId, CancellationToken ct = default);
     Task<List<Project>> ListByWorkspaceIdsAsync(IEnumerable<long> workspaceIds, CancellationToken ct = default);
     Task<bool> KeyExistsAsync(long workspaceId, string key, CancellationToken ct = default);
     Task AddProjectAsync(Project project, CancellationToken ct = default);

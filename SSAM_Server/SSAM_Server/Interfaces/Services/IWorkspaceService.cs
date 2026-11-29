@@ -18,5 +18,6 @@ public interface IWorkspaceService
     Task<ServiceResult<ItemsDto<UserRefDto>>> ListMemberCandidatesAsync(long workspaceId, string? search, CancellationToken cancellationToken = default);
     Task<ServiceResult<ItemsDto<WorkspaceMemberDto>>> AddMembersAsync(long workspaceId, AddWorkspaceMembersRequestDto request, CancellationToken cancellationToken = default);
     Task<ServiceResult<WorkspaceMemberDto>> UpdateMemberRoleAsync(long workspaceId, long targetUserId, UpdateWorkspaceMemberRoleRequestDto request, CancellationToken cancellationToken = default);
+    Task<ServiceResult<WorkspaceMemberDto>> UpdateMemberStatusAsync(long workspaceId, long targetUserId, UpdateWorkspaceMemberStatusRequestDto request, CancellationToken cancellationToken = default);
     Task<ServiceResult> RemoveMemberAsync(long workspaceId, long targetUserId, CancellationToken cancellationToken = default);
 }

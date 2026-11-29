@@ -52,6 +52,7 @@ public static class DependencyInjectionExtensions
         services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();
         services.AddScoped<IRoleRepository, RoleRepository>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
+        services.AddScoped<IProjectScreenRepository, ProjectScreenRepository>();
         services.AddScoped<IDepartmentRepository, DepartmentRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IAiRepository, AiRepository>();
@@ -80,6 +81,7 @@ public static class DependencyInjectionExtensions
         services.AddScoped<IWorkspaceService, WorkspaceService>();
         services.AddScoped<IRoleService, RoleService>();
         services.AddScoped<IProjectService, ProjectService>();
+        services.AddScoped<IProjectScreenService, ProjectScreenService>();
         services.AddScoped<IDocumentService, DocumentService>();
         services.AddScoped<IKanbanService, KanbanService>();
         services.AddScoped<ITestingService, TestingService>();
