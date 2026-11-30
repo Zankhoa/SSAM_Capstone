@@ -206,6 +206,11 @@ using (var scope = app.Services.CreateScope())
     {
         logger.LogInformation("Applying database migrations...");
         await db.Database.MigrateAsync();
+        await db.Database.ExecuteSqlRawAsync(@"
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_DocumentNodes_DocType')
+    ALTER TABLE [DocumentNodes] DROP CONSTRAINT [CK_DocumentNodes_DocType];
+ALTER TABLE [DocumentNodes] ADD CONSTRAINT [CK_DocumentNodes_DocType]
+    CHECK (([kind] = 'FOLDER' AND [doc_type] IS NULL) OR ([kind] = 'PAGE' AND [doc_type] IN ('URD','BRD','SRS','SDS','ADR','UI_SPEC','TEST_PLAN','OTHER')));");
         logger.LogInformation("Database migrations applied successfully.");
     }
     catch (Exception ex)

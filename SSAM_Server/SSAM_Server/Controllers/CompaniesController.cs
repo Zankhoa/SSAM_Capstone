@@ -78,6 +78,30 @@ public class CompaniesController : ControllerBase
         return result.ToActionResult(this);
     }
 
+    [HttpGet("{companyId:long}/join-requests")]
+    [ProducesResponseType(typeof(ItemsDto<JoinRequestItemDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListJoinRequests(long companyId, CancellationToken cancellationToken)
+    {
+        var result = await _companyService.ListJoinRequestsAsync(companyId, cancellationToken);
+        return result.ToActionResult(this);
+    }
+
+    [HttpPost("{companyId:long}/join-requests/{requestId:long}/approve")]
+    [ProducesResponseType(typeof(JoinRequestStatusResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ApproveJoinRequest(long companyId, long requestId, CancellationToken cancellationToken)
+    {
+        var result = await _companyService.ApproveJoinRequestAsync(companyId, requestId, cancellationToken);
+        return result.ToActionResult(this);
+    }
+
+    [HttpPost("{companyId:long}/join-requests/{requestId:long}/reject")]
+    [ProducesResponseType(typeof(JoinRequestStatusResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RejectJoinRequest(long companyId, long requestId, CancellationToken cancellationToken)
+    {
+        var result = await _companyService.RejectJoinRequestAsync(companyId, requestId, cancellationToken);
+        return result.ToActionResult(this);
+    }
+
     [HttpPost("{companyId:long}/invitations")]
     [ProducesResponseType(typeof(CreateInvitationResponseDto), StatusCodes.Status201Created)]
     public async Task<IActionResult> CreateInvitation(long companyId, [FromBody] CreateInvitationRequestDto request, CancellationToken cancellationToken)

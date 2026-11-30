@@ -35,6 +35,9 @@ public interface ICompanyRepository
 
     Task AddMembershipRequestAsync(MembershipRequest request, CancellationToken ct = default);
     Task<MembershipRequest?> GetJoinRequestAsync(long companyId, long requestId, CancellationToken ct = default);
+    Task<MembershipRequest?> GetPendingJoinRequestByUserAsync(long companyId, long userId, CancellationToken ct = default);
+    Task<List<JoinRequestItemDto>> ListPendingJoinRequestsAsync(long companyId, CancellationToken ct = default);
+    Task<List<long>> ListAdminUserIdsAsync(long companyId, CancellationToken ct = default);
 
     Task<int> SaveChangesAsync(CancellationToken ct = default);
     Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> work, CancellationToken ct = default);

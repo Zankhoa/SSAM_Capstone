@@ -13,4 +13,5 @@ public interface IDepartmentService
     Task<ServiceResult> DeleteAsync(long companyId, long departmentId, CancellationToken ct = default);
     Task<ServiceResult<DepartmentDto>> AssignMemberAsync(long companyId, long departmentId, AssignDepartmentMemberRequestDto request, CancellationToken ct = default);
     Task<ServiceResult<DepartmentDto>> RemoveMemberAsync(long companyId, long departmentId, long targetUserId, CancellationToken ct = default);
+    Task<ServiceResult<DepartmentDto>> SetMemberStatusAsync(long companyId, long departmentId, long targetUserId, bool isActive, CancellationToken ct = default);
 }

@@ -1916,12 +1916,23 @@ public class TestingService : ITestingService
             _ => IssuePriorities.High
         };
 
+        var sprintsRes = await _kanbanService.GetProjectSprintsAsync(plan.ProjectId, null, ct);
+        var sprintId = sprintsRes.IsSuccess && sprintsRes.Data != null
+            ? sprintsRes.Data.Items
+                .Where(s => s.Status != SprintStatuses.Completed)
+                .OrderBy(s => s.Status == SprintStatuses.Active ? 0 : 1)
+                .ThenBy(s => s.SprintId)
+                .Select(s => (long?)s.SprintId)
+                .FirstOrDefault()
+            : null;
+
         var createIssueRes = await _kanbanService.CreateIssueAsync(plan.ProjectId, new CreateIssueRequest
         {
             Type = IssueTypes.Bug,
             Title = title,
             Description = request.Description,
             Priority = issuePriority,
+            SprintId = sprintId,
             RequirementRefs = reqRefs
         }, ct);
 

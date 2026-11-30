@@ -1,10 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using SSAM_Server.Common;
-using SSAM_Server.Data;
 using SSAM_Server.DTOs.Common;
-using SSAM_Server.Interfaces.Security;
+using SSAM_Server.Interfaces.Repositories;
+using SSAM_Server.Interfaces.Services;
 using SSAM_Server.Models;
 using SSAM_Server.Security;
 using SSAM_Server.Services;
@@ -18,18 +17,18 @@ public class DocGenController : ControllerBase
 {
     private readonly AiService _aiService;
     private readonly IPromptRepository _promptRepository;
-    private readonly AppDbContext _db;
+    private readonly IProjectRepository _projectRepository;
     private readonly IProjectAccessGuard _accessGuard;
 
     public DocGenController(
         AiService aiService,
         IPromptRepository promptRepository,
-        AppDbContext db,
+        IProjectRepository projectRepository,
         IProjectAccessGuard accessGuard)
     {
         _aiService = aiService;
         _promptRepository = promptRepository;
-        _db = db;
+        _projectRepository = projectRepository;
         _accessGuard = accessGuard;
     }
 
@@ -47,11 +46,7 @@ public class DocGenController : ControllerBase
             request.ProjectId, PermissionKeys.AiUse, ct);
         if (!aiAccess.IsSuccess) return aiAccess.ToActionResult(this);
 
-        var aiEnabled = await _db.Projects
-            .AsNoTracking()
-            .Where(p => p.Id == request.ProjectId)
-            .Select(p => (bool?)p.AiEnabled)
-            .SingleOrDefaultAsync(ct);
+        var aiEnabled = await _projectRepository.GetAiEnabledAsync(request.ProjectId, ct);
         if (aiEnabled != true)
         {
             return Conflict(new ErrorResponseDto(

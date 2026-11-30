@@ -401,7 +401,34 @@ public class CompanyRepository : ICompanyRepository
         => await _db.MembershipRequests.AddAsync(request, ct);
 
     public Task<MembershipRequest?> GetJoinRequestAsync(long companyId, long requestId, CancellationToken ct = default)
-        => _db.MembershipRequests.AsNoTracking().FirstOrDefaultAsync(r => r.Id == requestId && r.CompanyId == companyId, ct);
+        => _db.MembershipRequests.FirstOrDefaultAsync(r => r.Id == requestId && r.CompanyId == companyId, ct);
+
+    public Task<MembershipRequest?> GetPendingJoinRequestByUserAsync(long companyId, long userId, CancellationToken ct = default)
+        => _db.MembershipRequests.FirstOrDefaultAsync(r => r.CompanyId == companyId && r.UserId == userId && r.Status == "pending", ct);
+
+    public Task<List<JoinRequestItemDto>> ListPendingJoinRequestsAsync(long companyId, CancellationToken ct = default)
+        => _db.MembershipRequests
+            .AsNoTracking()
+            .Where(r => r.CompanyId == companyId && r.Status == "pending")
+            .OrderByDescending(r => r.CreatedAt)
+            .Select(r => new JoinRequestItemDto
+            {
+                RequestId = r.Id,
+                UserId = r.UserId,
+                FullName = r.User != null ? r.User.FullName : r.Email,
+                Email = r.Email,
+                Status = r.Status,
+                CreatedAt = r.CreatedAt
+            })
+            .ToListAsync(ct);
+
+    public Task<List<long>> ListAdminUserIdsAsync(long companyId, CancellationToken ct = default)
+        => _db.CompanyMembers
+            .AsNoTracking()
+            .Where(cm => cm.CompanyId == companyId && cm.IsActive && cm.Role.Code == CompanyRoleCodes.TenantAdmin)
+            .Select(cm => cm.UserId)
+            .Distinct()
+            .ToListAsync(ct);
 
     public Task<int> SaveChangesAsync(CancellationToken ct = default)
         => _db.SaveChangesAsync(ct);

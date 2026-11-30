@@ -74,4 +74,18 @@ public class DepartmentsController : ControllerBase
         var result = await _departmentService.RemoveMemberAsync(companyId, departmentId, userId, ct);
         return result.ToActionResult(this);
     }
+
+    [HttpPatch("{departmentId:long}/members/{userId:long}/status")]
+    [ProducesResponseType(typeof(DepartmentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetMemberStatus(
+        long companyId,
+        long departmentId,
+        long userId,
+        [FromBody] UpdateCompanyUserStatusRequestDto request,
+        CancellationToken ct)
+    {
+        var isActive = string.Equals(request.Status?.Trim(), "ACTIVE", StringComparison.OrdinalIgnoreCase);
+        var result = await _departmentService.SetMemberStatusAsync(companyId, departmentId, userId, isActive, ct);
+        return result.ToActionResult(this);
+    }
 }

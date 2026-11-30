@@ -58,14 +58,15 @@ public class DepartmentService : IDepartmentService
                 UpdatedAt = d.UpdatedAt,
                 MemberCount = d.Members.Count(m => m.IsActive),
                 Members = d.Members
-                    .Where(m => m.IsActive)
-                    .OrderBy(m => m.User.FullName)
+                    .OrderByDescending(m => m.IsActive)
+                    .ThenBy(m => m.User.FullName)
                     .Select(m => new UserRefDto
                     {
                         UserId = m.UserId,
                         FullName = m.User.FullName,
                         Email = m.User.Email,
-                        AvatarUrl = m.User.AvatarUrl
+                        AvatarUrl = m.User.AvatarUrl,
+                        IsActive = m.IsActive
                     })
                     .ToList()
             })
@@ -256,6 +257,33 @@ public class DepartmentService : IDepartmentService
         return ServiceResult<DepartmentDto>.Ok(await GetDtoAsync(departmentId, ct));
     }
 
+    public async Task<ServiceResult<DepartmentDto>> SetMemberStatusAsync(long companyId, long departmentId, long targetUserId, bool isActive, CancellationToken ct = default)
+    {
+        var guard = await RequireAdminAsync<DepartmentDto>(companyId, ct);
+        if (guard != null) return guard;
+
+        var member = await _db.CompanyMembers
+            .Include(cm => cm.Role)
+            .FirstOrDefaultAsync(cm => cm.CompanyId == companyId && cm.UserId == targetUserId && cm.DepartmentId == departmentId, ct);
+        if (member == null)
+            return ServiceResult<DepartmentDto>.NotFound("Nhân viên không thuộc phòng ban này.");
+
+        if (!isActive && _currentUser.UserIdOrNull == targetUserId)
+            return ServiceResult<DepartmentDto>.BadRequest("CANNOT_DEACTIVATE_SELF", "Bạn không thể tự vô hiệu hóa chính mình.");
+
+        if (!isActive && member.IsActive && member.Role.Code == CompanyRoleCodes.TenantAdmin)
+        {
+            var adminCount = await _companyRepository.CountActiveTenantAdminsAsync(companyId, ct);
+            if (adminCount <= 1)
+                return ServiceResult<DepartmentDto>.BadRequest("LAST_ADMIN_CANNOT_DEACTIVATE", "Không thể vô hiệu hóa Tenant Admin cuối cùng của công ty.");
+        }
+
+        member.IsActive = isActive;
+        await _db.SaveChangesAsync(ct);
+
+        return ServiceResult<DepartmentDto>.Ok(await GetDtoAsync(departmentId, ct));
+    }
+
     private async Task<string> GenerateDepartmentCodeAsync(long companyId, string name, long? excludeDepartmentId, CancellationToken ct)
     {
         var prefix = BuildDepartmentPrefix(name);
@@ -335,14 +363,15 @@ public class DepartmentService : IDepartmentService
                 UpdatedAt = d.UpdatedAt,
                 MemberCount = d.Members.Count(m => m.IsActive),
                 Members = d.Members
-                    .Where(m => m.IsActive)
-                    .OrderBy(m => m.User.FullName)
+                    .OrderByDescending(m => m.IsActive)
+                    .ThenBy(m => m.User.FullName)
                     .Select(m => new UserRefDto
                     {
                         UserId = m.UserId,
                         FullName = m.User.FullName,
                         Email = m.User.Email,
-                        AvatarUrl = m.User.AvatarUrl
+                        AvatarUrl = m.User.AvatarUrl,
+                        IsActive = m.IsActive
                     })
                     .ToList()
             })

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using SSAM_Server.Common;
-using SSAM_Server.Configurations;
+using SSAM_Server.Common.Options;
 using SSAM_Server.Interfaces.Repositories;
 using SSAM_Server.DTOs.Ai;
 using SSAM_Server.Interfaces.Security;

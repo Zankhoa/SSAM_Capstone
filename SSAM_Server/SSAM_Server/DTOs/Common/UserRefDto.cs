@@ -19,4 +19,7 @@ public class UserRefDto
 
     [JsonPropertyName("department")]
     public DepartmentRefDto? Department { get; set; }
+
+    [JsonPropertyName("isActive")]
+    public bool IsActive { get; set; } = true;
 }

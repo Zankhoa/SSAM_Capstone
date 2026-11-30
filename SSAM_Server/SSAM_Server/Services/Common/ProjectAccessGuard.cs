@@ -37,6 +37,25 @@ public class ProjectAccessGuard : IProjectAccessGuard
         return ServiceResult.Success();
     }
 
+    public async Task<ServiceResult> EnsureAnyProjectPermissionAsync(
+        long projectId,
+        IReadOnlyCollection<string> permissions,
+        CancellationToken ct = default)
+    {
+        if (!_currentUser.IsAuthenticated || _currentUser.UserIdOrNull is null)
+            return ServiceResult.Unauthorized();
+
+        var projectExists = await _db.Projects.AsNoTracking().AnyAsync(p => p.Id == projectId, ct);
+        if (!projectExists)
+            return ServiceResult.NotFound("PROJECT_NOT_FOUND", "Project not found.");
+
+        var userPerms = await _permissions.GetProjectPermissionsAsync(_currentUser.UserId, projectId, ct);
+        if (!permissions.Any(p => userPerms.Contains(p, StringComparer.OrdinalIgnoreCase)))
+            return ServiceResult.PermissionDenied(permissions.FirstOrDefault() ?? PermissionKeys.ProjectView);
+
+        return ServiceResult.Success();
+    }
+
     public async Task<bool> IsCompanyOrWorkspaceAdminAsync(long userId, long projectId, CancellationToken ct = default)
     {
         var project = await _db.Projects.AsNoTracking().Include(p => p.Workspace).FirstOrDefaultAsync(p => p.Id == projectId, ct);

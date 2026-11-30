@@ -194,7 +194,7 @@ public class DocumentService : IDocumentService
             return ServiceResult<object>.Created(MapNodeDto(folder, 0));
         }
 
-        return await _db.ExecuteInTransactionAsync(async innerCt =>
+        var result = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
             var code = await _db.AllocateDocumentCodeAsync(projectId, docType!, request.ParentId, innerCt);
             string normalizedJson;
@@ -291,6 +291,20 @@ public class DocumentService : IDocumentService
             node.CurrentVersion = version;
             return ServiceResult<object>.Created(MapNodeDto(node, extractedReqs.Count));
         }, ct);
+
+        if (result.IsSuccess && result.Data is DocumentNodeDto createdDto)
+        {
+            await NotifyProjectMembersAsync(
+                projectId,
+                userId,
+                "DOC_CREATED",
+                $"Tài liệu mới: {createdDto.Title}",
+                $"Tài liệu {createdDto.Code} v1.0 vừa được tạo.",
+                $"/projects/{projectId}/documents/{createdDto.DocumentId}",
+                ct);
+        }
+
+        return result;
     }
 
     public async Task<ServiceResult<DocumentNodeDto>> UpdateDocumentNodeAsync(
@@ -444,6 +458,14 @@ public class DocumentService : IDocumentService
         }
 
         await _db.SaveChangesAsync(ct);
+        await NotifyProjectMembersAsync(
+            node.ProjectId,
+            userId,
+            "DOC_DELETED",
+            $"Tài liệu đã xoá: {node.Title}",
+            $"Tài liệu {node.Title} vừa bị xoá.",
+            $"/projects/{node.ProjectId}/documents",
+            ct);
         return ServiceResult.NoContent();
     }
 
@@ -546,18 +568,9 @@ public class DocumentService : IDocumentService
 
         if (request.RowVersion != version.RowVersion)
         {
-            return ServiceResult<SaveContentResultDto>.VersionConflict(
-                "Nội dung tài liệu đã được người khác cập nhật.",
-                new VersionConflictCurrentDto
-                {
-                    RowVersion = version.RowVersion,
-                    UpdatedAt = FormatUtc(version.UpdatedAt),
-                    UpdatedBy = new UserLiteDto
-                    {
-                        UserId = version.UpdatedBy.Id,
-                        FullName = version.UpdatedBy.FullName
-                    }
-                });
+            return ServiceResult<SaveContentResultDto>.Conflict(
+                "VERSION_CONFLICT",
+                "Nội dung tài liệu đã được người khác cập nhật.");
         }
 
         if (request.SubtitleSpecified && request.Subtitle != null && request.Subtitle.Length > 300)
@@ -574,7 +587,7 @@ public class DocumentService : IDocumentService
         var userId = _currentUser.UserId;
         var now = _clock.GetUtcNow().UtcDateTime;
 
-        return await _db.ExecuteInTransactionAsync(async innerCt =>
+        var result = await _db.ExecuteInTransactionAsync(async innerCt =>
         {
             var oldReqs = await _db.RequirementItems
                 .Where(r => r.VersionId == versionId)
@@ -646,6 +659,20 @@ public class DocumentService : IDocumentService
                 Requirements = newReqEntities.Select(MapRequirementDto).ToList()
             });
         }, ct);
+
+        if (result.IsSuccess)
+        {
+            await NotifyProjectMembersAsync(
+                node.ProjectId,
+                userId,
+                "DOC_UPDATED",
+                $"Cập nhật tài liệu: {node.Title}",
+                $"Nội dung phiên bản v{version.Label} vừa được cập nhật.",
+                $"/projects/{node.ProjectId}/documents/{node.Id}",
+                ct);
+        }
+
+        return result;
     }
 
     public async Task<ServiceResult<DocumentNodeDto>> SetDocumentApproversAsync(
@@ -806,6 +833,27 @@ public class DocumentService : IDocumentService
         await _db.SaveChangesAsync(ct);
 
         var approverIds = ParseRequiredApprovers(node.RequiredApprovers);
+        if (approverIds.Count == 0)
+        {
+            approverIds = await _db.ProjectMembers
+                .AsNoTracking()
+                .Where(pm => pm.ProjectId == node.ProjectId && pm.IsActive && pm.UserId != userId)
+                .Where(pm => pm.Role.RolePermissions.Any(rp => rp.Permission.Code == PermissionKeys.DocumentApprove))
+                .Select(pm => pm.UserId)
+                .Distinct()
+                .ToListAsync(ct);
+
+            if (approverIds.Count == 0)
+            {
+                approverIds = await _db.ProjectMembers
+                    .AsNoTracking()
+                    .Where(pm => pm.ProjectId == node.ProjectId && pm.IsActive && pm.UserId != userId)
+                    .Select(pm => pm.UserId)
+                    .Distinct()
+                    .ToListAsync(ct);
+            }
+        }
+
         foreach (var approverId in approverIds.Where(id => id != userId))
         {
             await _notifications.NotifyAsync(
@@ -1368,6 +1416,14 @@ public class DocumentService : IDocumentService
         });
 
         await _db.SaveChangesAsync(ct);
+        await NotifyProjectMembersAsync(
+            node.ProjectId,
+            userId,
+            "DOC_DELETED",
+            $"Tài liệu đã xoá: {node.Title}",
+            $"Tài liệu {node.Title} vừa bị xoá.",
+            $"/projects/{node.ProjectId}/documents",
+            ct);
         return ServiceResult.NoContent();
     }
 
@@ -1638,6 +1694,15 @@ public class DocumentService : IDocumentService
         });
 
         await _db.SaveChangesAsync(ct);
+
+        await NotifyProjectMembersAsync(
+            node.ProjectId,
+            userId,
+            "DOC_COMMENTED",
+            $"Bình luận mới trên tài liệu: {node.Title}",
+            body.Length > 120 ? body[..120] + "…" : body,
+            $"/projects/{node.ProjectId}/documents/{node.Id}",
+            ct);
 
         var loaded = await _db.DocumentComments
             .AsNoTracking()
@@ -2263,5 +2328,27 @@ public class DocumentService : IDocumentService
             ResolvedAt = c.ResolvedAt.HasValue ? FormatUtc(c.ResolvedAt.Value) : null,
             Replies = replies.Select(rep => MapCommentDto(rep, new List<DocumentComment>())).ToList()
         };
+    }
+
+    private async Task NotifyProjectMembersAsync(
+        long projectId,
+        long actorId,
+        string type,
+        string title,
+        string message,
+        string link,
+        CancellationToken ct)
+    {
+        var recipientIds = await _db.ProjectMembers
+            .AsNoTracking()
+            .Where(pm => pm.ProjectId == projectId && pm.IsActive && pm.UserId != actorId)
+            .Select(pm => pm.UserId)
+            .Distinct()
+            .ToListAsync(ct);
+
+        foreach (var recipientId in recipientIds)
+        {
+            await _notifications.NotifyAsync(recipientId, type, title, message, link, ct);
+        }
     }
 }

@@ -115,6 +115,27 @@ public class JoinRequestStatusResponseDto
     public string Status { get; set; } = "pending";
 }
 
+public class JoinRequestItemDto
+{
+    [JsonPropertyName("requestId")]
+    public long RequestId { get; set; }
+
+    [JsonPropertyName("userId")]
+    public long? UserId { get; set; }
+
+    [JsonPropertyName("fullName")]
+    public string FullName { get; set; } = string.Empty;
+
+    [JsonPropertyName("email")]
+    public string Email { get; set; } = string.Empty;
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "pending";
+
+    [JsonPropertyName("createdAt")]
+    public DateTime CreatedAt { get; set; }
+}
+
 public class CompanyUserDto : UserRefDto
 {
     [JsonPropertyName("role")]

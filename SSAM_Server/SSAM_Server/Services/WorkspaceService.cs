@@ -681,14 +681,89 @@ public class WorkspaceService : IWorkspaceService
         return ServiceResult<WorkspaceMemberDto>.Ok(dto!);
     }
 
+    public async Task<ServiceResult<WorkspaceMemberDto>> UpdateMemberStatusAsync(
+        long workspaceId,
+        long targetUserId,
+        UpdateWorkspaceMemberStatusRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
+            return ServiceResult<WorkspaceMemberDto>.Unauthorized("Your session is invalid or has expired.");
+
+        var auth = await _permissionService.RequireWorkspaceAsync(userId.Value, workspaceId, PermissionKeys.WorkspaceMemberManage, cancellationToken);
+        if (!auth.IsSuccess)
+            return ServiceResult<WorkspaceMemberDto>.FromError(auth);
+
+        var ws = auth.Data!.Workspace;
+        if (ws.CompanyId == null)
+            return ServiceResult<WorkspaceMemberDto>.BadRequest("PERSONAL_WORKSPACE", "Workspace cá nhân không có thành viên khác.");
+
+        if (!ws.IsActive)
+            return ServiceResult<WorkspaceMemberDto>.Conflict("WORKSPACE_ARCHIVED", "Workspace đã được lưu trữ, dữ liệu chỉ đọc.");
+
+        var normalized = (request.Status ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized is not ("ACTIVE" or "DEACTIVATED"))
+            return ServiceResult<WorkspaceMemberDto>.BadRequest("INVALID_STATUS", "Trạng thái phải là ACTIVE hoặc DEACTIVATED.");
+
+        var targetActive = normalized == "ACTIVE";
+        if (targetUserId == userId.Value && !targetActive)
+            return ServiceResult<WorkspaceMemberDto>.Conflict("CANNOT_DEACTIVATE_SELF", "Không thể tự vô hiệu hoá chính mình trong workspace.");
+
+        var member = await _workspaceRepository.GetMemberRecordAsync(workspaceId, targetUserId, cancellationToken);
+        if (member == null)
+            return ServiceResult<WorkspaceMemberDto>.NotFound("Không tìm thấy dữ liệu.");
+
+        if (!targetActive && member.IsActive)
+        {
+            if (member.Role?.Code == CompanyRoleCodes.WorkspaceAdmin)
+            {
+                var adminCount = await _workspaceRepository.CountActiveWorkspaceAdminsAsync(workspaceId, cancellationToken);
+                if (adminCount <= 1)
+                    return ServiceResult<WorkspaceMemberDto>.Conflict("LAST_WORKSPACE_ADMIN", "Workspace phải còn ít nhất 1 Workspace Admin.");
+            }
+
+            var solePmProjectKey = await _workspaceRepository.FindSoleProjectManagerProjectKeyAsync(workspaceId, targetUserId, cancellationToken);
+            if (solePmProjectKey != null)
+            {
+                return ServiceResult<WorkspaceMemberDto>.Conflict("LAST_PROJECT_MANAGER", $"Người này là Project Manager duy nhất của dự án {solePmProjectKey} — chuyển PM trước khi vô hiệu hoá.");
+            }
+        }
+
+        var companyId = ws.CompanyId.Value;
+        await _workspaceRepository.ExecuteInTransactionAsync(async ct =>
+        {
+            if (!targetActive && member.IsActive)
+            {
+                await _workspaceRepository.DeactivateProjectMembershipsInWorkspaceAsync(workspaceId, targetUserId, ct);
+            }
+
+            var trackedMember = await _workspaceRepository.GetMemberRecordAsync(workspaceId, targetUserId, ct);
+            if (trackedMember != null)
+                trackedMember.IsActive = targetActive;
+
+            var trackedWs = await _workspaceRepository.GetByIdAsync(workspaceId, ct);
+            if (trackedWs != null)
+                trackedWs.UpdatedAt = _clock.GetUtcNow().UtcDateTime;
+
+            await _workspaceRepository.SaveChangesAsync(ct);
+            return true;
+        }, cancellationToken);
+
+        var dto = await _workspaceRepository.GetMemberDtoAsync(workspaceId, companyId, targetUserId, cancellationToken);
+        return ServiceResult<WorkspaceMemberDto>.Ok(dto!);
+    }
+
     public async Task<ServiceResult> RemoveMemberAsync(long workspaceId, long targetUserId, CancellationToken cancellationToken = default)
     {
         var userId = _currentUser.UserIdOrNull;
         if (userId == null)
             return ServiceResult.Unauthorized("Your session is invalid or has expired.");
 
-        var requiredPerm = targetUserId == userId.Value ? null : PermissionKeys.WorkspaceMemberManage;
-        var auth = await _permissionService.RequireWorkspaceAsync(userId.Value, workspaceId, requiredPerm, cancellationToken);
+        if (targetUserId == userId.Value)
+            return ServiceResult.Forbidden("CANNOT_LEAVE_WORKSPACE", "Không thể tự rời khỏi workspace.");
+
+        var auth = await _permissionService.RequireWorkspaceAsync(userId.Value, workspaceId, PermissionKeys.WorkspaceMemberManage, cancellationToken);
         if (!auth.IsSuccess)
             return auth;
 

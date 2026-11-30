@@ -22,6 +22,13 @@ public class ProjectRepository : IProjectRepository
             .Include(p => p.Workspace)
             .FirstOrDefaultAsync(p => p.Id == projectId, ct);
 
+    public Task<bool?> GetAiEnabledAsync(long projectId, CancellationToken ct = default)
+        => _db.Projects
+            .AsNoTracking()
+            .Where(p => p.Id == projectId)
+            .Select(p => (bool?)p.AiEnabled)
+            .SingleOrDefaultAsync(ct);
+
     public async Task<List<Project>> ListByWorkspaceIdsAsync(IEnumerable<long> workspaceIds, CancellationToken ct = default)
     {
         var idList = workspaceIds.Distinct().ToList();

@@ -134,6 +134,8 @@ public class InvitationService : IInvitationService
 
             if (wsAuth.Data!.Workspace.CompanyId != companyId)
                 return ServiceResult<CreateInvitationResponseDto>.NotFound("Không tìm thấy dữ liệu.");
+            if (wsAuth.Data.Workspace.ArchivedAt != null)
+                return ServiceResult<CreateInvitationResponseDto>.BadRequest("WORKSPACE_ARCHIVED", "Workspace đã được lưu trữ, không thể mời thành viên vào workspace này.");
 
             if (request.WorkspaceRoleId.HasValue)
             {
@@ -360,6 +362,14 @@ public class InvitationService : IInvitationService
 
             if (trackedInvite.WorkspaceId.HasValue)
             {
+                var ws = await _workspaceRepository.GetByIdAsync(trackedInvite.WorkspaceId.Value, ct);
+                if (ws == null || ws.ArchivedAt != null)
+                {
+                    return ServiceResult<AcceptInvitationResponseDto>.BadRequest(
+                        "WORKSPACE_ARCHIVED",
+                        "Workspace đã được lưu trữ, không thể tham gia.");
+                }
+
                 long wsRoleId;
                 if (trackedInvite.WorkspaceRoleId.HasValue)
                 {

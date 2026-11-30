@@ -594,7 +594,7 @@ public class KanbanService : IKanbanService
             {
                 Edit = permSet.Contains(PermissionKeys.IssueUpdate),
                 Transition = permSet.Contains(PermissionKeys.IssueTransition),
-                Assign = permSet.Contains(PermissionKeys.IssueAssign) || permSet.Contains(PermissionKeys.IssueUpdate),
+                Assign = permSet.Contains(PermissionKeys.IssueAssign),
                 Delete = permSet.Contains(PermissionKeys.IssueDelete),
                 Comment = permSet.Contains(PermissionKeys.IssueComment)
             }
@@ -615,20 +615,24 @@ public class KanbanService : IKanbanService
             return ServiceResult<IssueDetailDto>.NotFound("ISSUE_NOT_FOUND", "Issue not found.");
 
         // Determine required permission
-        bool onlyAssignee = request.AssigneeIdSpecified &&
-                            request.Title == null && request.Description == null &&
-                            request.Type == null && request.Priority == null &&
-                            !request.PointsSpecified && !request.SprintIdSpecified &&
-                            request.Labels == null && !request.DueDateSpecified && !request.GoLiveDateSpecified;
+        bool hasAssignChange = request.AssigneeIdSpecified || request.DepartmentIdSpecified;
+        bool hasEditChange =
+            request.Title != null || request.Description != null ||
+            request.Type != null || request.Priority != null ||
+            request.PointsSpecified || request.SprintIdSpecified ||
+            request.Labels != null || request.DueDateSpecified || request.GoLiveDateSpecified;
 
-        var requiredPerm = onlyAssignee ? PermissionKeys.IssueAssign : PermissionKeys.IssueUpdate;
-        var auth = await _accessGuard.EnsureProjectPermissionAsync(issue.ProjectId, requiredPerm, ct);
-        if (!auth.IsSuccess && onlyAssignee)
+        if (hasAssignChange)
         {
-            // Fallback to issue.update if user has issue.update
-            auth = await _accessGuard.EnsureProjectPermissionAsync(issue.ProjectId, PermissionKeys.IssueUpdate, ct);
+            var assignAuth = await _accessGuard.EnsureProjectPermissionAsync(issue.ProjectId, PermissionKeys.IssueAssign, ct);
+            if (!assignAuth.IsSuccess) return assignAuth.Cast<IssueDetailDto>();
         }
-        if (!auth.IsSuccess) return auth.Cast<IssueDetailDto>();
+
+        if (hasEditChange || !hasAssignChange)
+        {
+            var editAuth = await _accessGuard.EnsureProjectPermissionAsync(issue.ProjectId, PermissionKeys.IssueUpdate, ct);
+            if (!editAuth.IsSuccess) return editAuth.Cast<IssueDetailDto>();
+        }
 
         var userId = _currentUser.UserId;
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -774,10 +778,9 @@ public class KanbanService : IKanbanService
             {
                 if (issue.ParentId == null)
                 {
-                    return ServiceResult<IssueDetailDto>.ValidationFailure(new Dictionary<string, string[]>
-                    {
-                        ["sprintId"] = new[] { "Không thể bỏ Sprint: mỗi issue phải thuộc một Sprint." }
-                    });
+                    return ServiceResult<IssueDetailDto>.BadRequest(
+                        "SPRINT_REQUIRED",
+                        "Cannot remove sprint: each issue must belong to a sprint.");
                 }
                 sprintNote = "Chuyển về Backlog";
             }
@@ -916,9 +919,10 @@ public class KanbanService : IKanbanService
 
         if (transition.RequireComment && string.IsNullOrWhiteSpace(request.Comment))
         {
-            return ServiceResult<IssueDetailDto>.BadRequest(
-                "TRANSITION_COMMENT_REQUIRED",
-                transition.CommentHint ?? "Bước chuyển trạng thái này yêu cầu nhập ghi chú.");
+            var hintMessage = string.IsNullOrWhiteSpace(transition.CommentHint)
+                ? "Bước chuyển trạng thái này yêu cầu nhập ghi chú trước khi tiếp tục."
+                : $"Bước chuyển trạng thái này yêu cầu nhập ghi chú (gợi ý: {transition.CommentHint}).";
+            return ServiceResult<IssueDetailDto>.BadRequest("TRANSITION_COMMENT_REQUIRED", hintMessage);
         }
 
         if (!string.IsNullOrWhiteSpace(transition.Condition))

@@ -15,6 +15,32 @@ public class RoleRepository : IRoleRepository
         _db = db;
     }
 
+    public async Task<List<PermissionDto>> ListPermissionsAsync(string? scope, CancellationToken ct = default)
+    {
+        var query = _db.Permissions
+            .AsNoTracking()
+            .Where(p => p.IsActive);
+
+        if (!string.IsNullOrWhiteSpace(scope))
+        {
+            var normalized = scope.Trim().ToUpperInvariant();
+            query = query.Where(p => p.Scope == normalized);
+        }
+
+        return await query
+            .OrderBy(p => p.SortOrder)
+            .Select(p => new PermissionDto
+            {
+                Key = p.Code,
+                Name = p.Name,
+                Description = p.Description,
+                Group = p.GroupName,
+                Scope = p.Scope,
+                IsSensitive = p.IsSensitive
+            })
+            .ToListAsync(ct);
+    }
+
     public async Task<List<CompanyRole>> ListRolesAsync(long companyId, string? scope, bool includeInactive, CancellationToken ct = default)
     {
         var query = _db.CompanyRoles

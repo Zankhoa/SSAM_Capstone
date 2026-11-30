@@ -26,6 +26,7 @@ public class CompanyService : ICompanyService
     private readonly IPermissionService _permissionService;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IDepartmentRepository _db;
+    private readonly INotificationService _notifications;
     private readonly ICurrentUser _currentUser;
     private readonly TimeProvider _clock;
 
@@ -35,6 +36,7 @@ public class CompanyService : ICompanyService
         IPermissionService permissionService,
         IPasswordHasher passwordHasher,
         IDepartmentRepository db,
+        INotificationService notifications,
         ICurrentUser currentUser,
         TimeProvider clock)
     {
@@ -43,6 +45,7 @@ public class CompanyService : ICompanyService
         _permissionService = permissionService;
         _passwordHasher = passwordHasher;
         _db = db;
+        _notifications = notifications;
         _currentUser = currentUser;
         _clock = clock;
     }
@@ -146,9 +149,33 @@ public class CompanyService : ICompanyService
 
     public async Task<ServiceResult<CompanyMatchResponseDto>> MatchDomainAsync(string email, CancellationToken cancellationToken = default)
     {
-        // Không cho phép tự xin vào công ty; chỉ vào được qua lời mời từ Admin (/invite/{token}).
-        // Trả về companyExists để FE biết hệ thống đã có công ty (chặn cả việc tạo công ty thứ 2).
         var companyExists = await _companyRepository.AnyActiveCompanyExistsAsync(cancellationToken);
+        var atIndex = email?.IndexOf('@') ?? -1;
+        if (atIndex > 0 && atIndex < email!.Length - 1)
+        {
+            var domain = email[(atIndex + 1)..].Trim().ToLowerInvariant();
+            if (!PublicEmailDomains.Contains(domain))
+            {
+                var company = await _companyRepository.GetActiveByDomainAsync(domain, cancellationToken);
+                if (company != null)
+                {
+                    return ServiceResult<CompanyMatchResponseDto>.Ok(new CompanyMatchResponseDto
+                    {
+                        Matched = true,
+                        CompanyExists = companyExists,
+                        Company = new MatchedCompanyDto
+                        {
+                            Id = company.Id,
+                            Name = company.Name,
+                            Domain = company.EmailDomain,
+                            LogoUrl = company.LogoUrl,
+                            AutoJoinEnabled = company.DomainAutoJoinEnabled
+                        }
+                    });
+                }
+            }
+        }
+
         return ServiceResult<CompanyMatchResponseDto>.Ok(new CompanyMatchResponseDto
         {
             Matched = false,
@@ -275,16 +302,174 @@ public class CompanyService : ICompanyService
             "Chỉ quản trị viên mới có thể mời thành viên vào công ty."));
     }
 
-    public Task<ServiceResult<JoinRequestResponseDto>> CreateJoinRequestAsync(long companyId, CancellationToken cancellationToken = default)
+    public async Task<ServiceResult<JoinRequestResponseDto>> CreateJoinRequestAsync(long companyId, CancellationToken cancellationToken = default)
     {
-        if (_currentUser.UserIdOrNull == null)
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
         {
-            return Task.FromResult(ServiceResult<JoinRequestResponseDto>.Unauthorized("Your session is invalid or has expired."));
+            return ServiceResult<JoinRequestResponseDto>.Unauthorized("Your session is invalid or has expired.");
         }
 
-        return Task.FromResult(ServiceResult<JoinRequestResponseDto>.Forbidden(
-            "JOIN_BY_INVITE_ONLY",
-            "Chỉ quản trị viên mới có thể mời thành viên vào công ty."));
+        var user = await _authRepository.GetUserByIdAsync(userId.Value, cancellationToken);
+        if (user == null)
+        {
+            return ServiceResult<JoinRequestResponseDto>.Unauthorized("Your session is invalid or has expired.");
+        }
+
+        var company = await _companyRepository.GetByIdAsync(companyId, cancellationToken);
+        if (company == null || !company.IsActive)
+        {
+            return ServiceResult<JoinRequestResponseDto>.NotFound("Không tìm thấy công ty.");
+        }
+
+        var atIndex = user.Email.IndexOf('@');
+        var userDomain = atIndex > 0 ? user.Email[(atIndex + 1)..].Trim().ToLowerInvariant() : string.Empty;
+        if (string.IsNullOrWhiteSpace(company.EmailDomain) ||
+            !string.Equals(company.EmailDomain.Trim(), userDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            return ServiceResult<JoinRequestResponseDto>.Forbidden(
+                "JOIN_BY_INVITE_ONLY",
+                "Chỉ quản trị viên mới có thể mời thành viên ngoài tên miền vào công ty.");
+        }
+
+        if (await _companyRepository.IsMemberAsync(companyId, userId.Value, cancellationToken))
+        {
+            return ServiceResult<JoinRequestResponseDto>.Conflict("ALREADY_IN_COMPANY", "Bạn đã là thành viên của công ty này.");
+        }
+
+        var existingPending = await _companyRepository.GetPendingJoinRequestByUserAsync(companyId, userId.Value, cancellationToken);
+        if (existingPending != null)
+        {
+            return ServiceResult<JoinRequestResponseDto>.Ok(new JoinRequestResponseDto
+            {
+                RequestId = existingPending.Id,
+                Status = existingPending.Status
+            });
+        }
+
+        var request = new MembershipRequest
+        {
+            CompanyId = companyId,
+            UserId = userId.Value,
+            Email = user.Email,
+            Status = "pending",
+            CreatedAt = _clock.GetUtcNow().UtcDateTime
+        };
+        await _companyRepository.AddMembershipRequestAsync(request, cancellationToken);
+        await _companyRepository.SaveChangesAsync(cancellationToken);
+
+        var adminIds = await _companyRepository.ListAdminUserIdsAsync(companyId, cancellationToken);
+        foreach (var adminId in adminIds)
+        {
+            await _notifications.NotifyAsync(
+                adminId,
+                "COMPANY_JOIN_REQUEST",
+                "Yêu cầu gia nhập công ty mới",
+                $"{user.FullName} ({user.Email}) vừa gửi yêu cầu gia nhập {company.Name}.",
+                "/admin/users",
+                cancellationToken);
+        }
+
+        return ServiceResult<JoinRequestResponseDto>.Created(new JoinRequestResponseDto
+        {
+            RequestId = request.Id,
+            Status = request.Status
+        });
+    }
+
+    public async Task<ServiceResult<ItemsDto<JoinRequestItemDto>>> ListJoinRequestsAsync(long companyId, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
+            return ServiceResult<ItemsDto<JoinRequestItemDto>>.Unauthorized("Your session is invalid or has expired.");
+
+        var auth = await _permissionService.RequireTenantAsync(userId.Value, companyId, PermissionKeys.UserView, cancellationToken);
+        if (!auth.IsSuccess)
+            return ServiceResult<ItemsDto<JoinRequestItemDto>>.FromError(auth);
+
+        var items = await _companyRepository.ListPendingJoinRequestsAsync(companyId, cancellationToken);
+        return ServiceResult<ItemsDto<JoinRequestItemDto>>.Ok(new ItemsDto<JoinRequestItemDto>(items));
+    }
+
+    public async Task<ServiceResult<JoinRequestStatusResponseDto>> ApproveJoinRequestAsync(long companyId, long requestId, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
+            return ServiceResult<JoinRequestStatusResponseDto>.Unauthorized("Your session is invalid or has expired.");
+
+        var auth = await _permissionService.RequireTenantAsync(userId.Value, companyId, PermissionKeys.UserInvite, cancellationToken);
+        if (!auth.IsSuccess)
+            return ServiceResult<JoinRequestStatusResponseDto>.FromError(auth);
+
+        var request = await _companyRepository.GetJoinRequestAsync(companyId, requestId, cancellationToken);
+        if (request == null)
+            return ServiceResult<JoinRequestStatusResponseDto>.NotFound("Không tìm thấy yêu cầu gia nhập.");
+
+        if (request.Status != "pending")
+            return ServiceResult<JoinRequestStatusResponseDto>.BadRequest("INVALID_STATUS", "Yêu cầu này đã được xử lý.");
+
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var memberRoleId = await _companyRepository.ResolveRoleIdAsync(companyId, CompanyRoleCodes.Member, RoleScopes.Tenant, CompanyRoleCodes.Member, cancellationToken);
+
+        if (request.UserId.HasValue)
+        {
+            var existingMember = await _companyRepository.GetMemberAsync(companyId, request.UserId.Value, cancellationToken);
+            if (existingMember == null)
+            {
+                await _companyRepository.AddMemberAsync(new CompanyMember
+                {
+                    CompanyId = companyId,
+                    UserId = request.UserId.Value,
+                    RoleId = memberRoleId,
+                    IsActive = true,
+                    JoinedAt = now
+                }, cancellationToken);
+            }
+            else if (!existingMember.IsActive)
+            {
+                existingMember.IsActive = true;
+                existingMember.JoinedAt = now;
+            }
+        }
+
+        request.Status = "approved";
+        await _companyRepository.SaveChangesAsync(cancellationToken);
+
+        if (request.UserId.HasValue)
+        {
+            await _notifications.NotifyAsync(
+                request.UserId.Value,
+                "COMPANY_JOIN_APPROVED",
+                "Yêu cầu gia nhập đã được duyệt",
+                "Quản trị viên đã duyệt yêu cầu gia nhập công ty của bạn.",
+                "/",
+                cancellationToken);
+        }
+
+        return ServiceResult<JoinRequestStatusResponseDto>.Ok(new JoinRequestStatusResponseDto { Status = request.Status });
+    }
+
+    public async Task<ServiceResult<JoinRequestStatusResponseDto>> RejectJoinRequestAsync(long companyId, long requestId, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserIdOrNull;
+        if (userId == null)
+            return ServiceResult<JoinRequestStatusResponseDto>.Unauthorized("Your session is invalid or has expired.");
+
+        var auth = await _permissionService.RequireTenantAsync(userId.Value, companyId, PermissionKeys.UserInvite, cancellationToken);
+        if (!auth.IsSuccess)
+            return ServiceResult<JoinRequestStatusResponseDto>.FromError(auth);
+
+        var request = await _companyRepository.GetJoinRequestAsync(companyId, requestId, cancellationToken);
+        if (request == null)
+            return ServiceResult<JoinRequestStatusResponseDto>.NotFound("Không tìm thấy yêu cầu gia nhập.");
+
+        if (request.Status != "pending")
+            return ServiceResult<JoinRequestStatusResponseDto>.BadRequest("INVALID_STATUS", "Yêu cầu này đã được xử lý.");
+
+        request.Status = "rejected";
+        await _companyRepository.SaveChangesAsync(cancellationToken);
+
+        return ServiceResult<JoinRequestStatusResponseDto>.Ok(new JoinRequestStatusResponseDto { Status = request.Status });
     }
 
     public async Task<ServiceResult<JoinRequestStatusResponseDto>> GetJoinRequestStatusAsync(long companyId, long requestId, CancellationToken cancellationToken = default)

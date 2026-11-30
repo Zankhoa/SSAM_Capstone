@@ -14,13 +14,14 @@ public static class DocumentTypes
     public const string Urd = "URD";
     public const string Brd = "BRD";
     public const string Srs = "SRS";
+    public const string Sds = "SDS";
     public const string Adr = "ADR";
     public const string UiSpec = "UI_SPEC";
     public const string TestPlan = "TEST_PLAN";
     public const string Other = "OTHER";
 
     public static bool IsValid(string? docType) =>
-        docType is Urd or Brd or Srs or Adr or UiSpec or TestPlan or Other;
+        docType is Urd or Brd or Srs or Sds or Adr or UiSpec or TestPlan or Other;
 }
 
 public class DocumentNode : IHasUpdatedAt

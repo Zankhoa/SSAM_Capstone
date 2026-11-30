@@ -131,6 +131,18 @@ public class WorkspacesController : ControllerBase
         return result.ToActionResult(this);
     }
 
+    [HttpPatch("{workspaceId:long}/members/{userId:long}/status")]
+    [ProducesResponseType(typeof(WorkspaceMemberDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateMemberStatus(
+        long workspaceId,
+        long userId,
+        [FromBody] UpdateWorkspaceMemberStatusRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _workspaceService.UpdateMemberStatusAsync(workspaceId, userId, request, cancellationToken);
+        return result.ToActionResult(this);
+    }
+
     [HttpDelete("{workspaceId:long}/members/{userId:long}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> RemoveMember(long workspaceId, long userId, CancellationToken cancellationToken)

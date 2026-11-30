@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SSAM_Server.Data;
 using SSAM_Server.DTOs.Common;
+using SSAM_Server.DTOs.Companies;
 using SSAM_Server.DTOs.Workspaces;
 using SSAM_Server.Models;
 using SSAM_Server.Security;
@@ -82,7 +83,7 @@ public class WorkspaceRepository : IWorkspaceRepository
             .AsNoTracking()
             .Include(wm => wm.User)
             .Include(wm => wm.Role)
-            .Where(wm => wm.WorkspaceId == workspaceId && wm.IsActive);
+            .Where(wm => wm.WorkspaceId == workspaceId);
 
         if (roleId.HasValue)
         {
@@ -95,7 +96,7 @@ public class WorkspaceRepository : IWorkspaceRepository
             query = query.Where(wm => wm.User.FullName.ToLower().Contains(term) || wm.User.Email.ToLower().Contains(term));
         }
 
-        var members = await query.OrderBy(wm => wm.JoinedAt).ToListAsync(ct);
+        var members = await query.OrderByDescending(wm => wm.IsActive).ThenBy(wm => wm.JoinedAt).ToListAsync(ct);
         var userIds = members.Select(m => m.UserId).ToList();
 
         var companyMembers = await _db.CompanyMembers
@@ -118,7 +119,7 @@ public class WorkspaceRepository : IWorkspaceRepository
             .AsNoTracking()
             .Include(x => x.User)
             .Include(x => x.Role)
-            .FirstOrDefaultAsync(x => x.WorkspaceId == workspaceId && x.UserId == userId && x.IsActive, ct);
+            .FirstOrDefaultAsync(x => x.WorkspaceId == workspaceId && x.UserId == userId, ct);
 
         if (wm == null)
             return null;
@@ -155,13 +156,21 @@ public class WorkspaceRepository : IWorkspaceRepository
 
         return await query
             .OrderBy(cm => cm.User.FullName)
-            .Take(20)
+            .Take(100)
             .Select(cm => new UserRefDto
             {
                 UserId = cm.UserId,
                 FullName = cm.User.FullName,
                 Email = cm.User.Email,
-                AvatarUrl = cm.User.AvatarUrl
+                AvatarUrl = cm.User.AvatarUrl,
+                Department = cm.Department != null
+                    ? new DepartmentRefDto
+                    {
+                        DepartmentId = cm.Department.Id,
+                        Name = cm.Department.Name,
+                        Code = cm.Department.Code
+                    }
+                    : null
             })
             .ToListAsync(ct);
     }
@@ -304,6 +313,7 @@ public class WorkspaceRepository : IWorkspaceRepository
                     Code = department.Code
                 }
                 : null,
+            Status = wm.IsActive ? "ACTIVE" : "DEACTIVATED",
             JoinedAt = wm.JoinedAt
         };
     }
