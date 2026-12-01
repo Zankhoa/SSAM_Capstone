@@ -2,12 +2,17 @@ namespace SSAM_Server.Models;
 
 public static class SdlcMethods
 {
+    public const string Waterfall = "WATERFALL";
     public const string Scrum = "SCRUM";
     public const string Kanban = "KANBAN";
+    public const string Iterative = "ITERATIVE";
+    public const string VModel = "V_MODEL";
+    public const string Spiral = "SPIRAL";
+    public const string Rad = "RAD";
     public const string Custom = "CUSTOM";
 
     public static bool IsValid(string? method) =>
-        method is Scrum or Kanban or Custom;
+        method is Waterfall or Scrum or Kanban or Iterative or VModel or Spiral or Rad or Custom;
 }
 
 public class Project : IHasUpdatedAt

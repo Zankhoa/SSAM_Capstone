@@ -62,6 +62,7 @@ public class ProjectRepository : IProjectRepository
 
     public Task<ProjectMember?> GetMemberRecordAsync(long projectId, long userId, CancellationToken ct = default)
         => _db.ProjectMembers
+            .Include(pm => pm.Role)
             .FirstOrDefaultAsync(pm => pm.ProjectId == projectId && pm.UserId == userId, ct);
 
     public async Task AddProjectMemberAsync(ProjectMember member, CancellationToken ct = default)

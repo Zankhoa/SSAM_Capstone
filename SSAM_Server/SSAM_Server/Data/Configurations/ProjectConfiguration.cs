@@ -10,7 +10,7 @@ public class ProjectConfiguration : IEntityTypeConfiguration<Project>
     {
         builder.ToTable("Projects", t =>
         {
-            t.HasCheckConstraint("CK_Projects_Sdlc", "[sdlc_method] IN ('SCRUM', 'KANBAN', 'CUSTOM')");
+            t.HasCheckConstraint("CK_Projects_Sdlc", "[sdlc_method] IN ('WATERFALL', 'SCRUM', 'KANBAN', 'ITERATIVE', 'V_MODEL', 'SPIRAL', 'RAD', 'CUSTOM')");
         });
 
         builder.HasKey(p => p.Id);

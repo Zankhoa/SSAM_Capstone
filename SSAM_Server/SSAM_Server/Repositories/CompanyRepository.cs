@@ -409,7 +409,13 @@ public class CompanyRepository : ICompanyRepository
     public Task<List<JoinRequestItemDto>> ListPendingJoinRequestsAsync(long companyId, CancellationToken ct = default)
         => _db.MembershipRequests
             .AsNoTracking()
-            .Where(r => r.CompanyId == companyId && r.Status == "pending")
+            .Where(r =>
+                r.CompanyId == companyId &&
+                r.Status == "pending" &&
+                !_db.CompanyMembers.Any(cm =>
+                    cm.CompanyId == companyId &&
+                    cm.IsActive &&
+                    ((r.UserId.HasValue && cm.UserId == r.UserId.Value) || cm.User.Email == r.Email)))
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new JoinRequestItemDto
             {

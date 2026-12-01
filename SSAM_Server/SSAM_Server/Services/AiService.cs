@@ -188,18 +188,27 @@ public class AiService : IAiService
                 throw new InvalidOperationException("The AI provider returned an incomplete requirement draft.");
             }
 
-            draft.Priority = draft.Priority?.Trim().ToUpperInvariant() ?? string.Empty;
-
-            var invalidFields = GetInvalidRequirementDraftFields(draft);
-            if (invalidFields.Count > 0)
+            var normalizedPriority = draft.Priority?.Trim().ToUpperInvariant() switch
             {
-                _logger.LogWarning(
-                    "AI provider returned an incomplete requirement draft at index {DraftIndex}. Invalid fields: {InvalidFields}; model: {Model}; finish reason: {FinishReason}.",
-                    i,
-                    string.Join(", ", invalidFields),
-                    response.ModelId ?? _options.DefaultModel,
-                    response.FinishReason);
-                throw new InvalidOperationException("The AI provider returned an incomplete requirement draft.");
+                "HIGH" or "HIGHEST" or "CRITICAL" => "HIGH",
+                "LOW" or "LOWEST" => "LOW",
+                _ => "MEDIUM"
+            };
+            draft.Priority = normalizedPriority;
+            draft.AcceptanceCriteria ??= new List<string>();
+            draft.SourceLines = (draft.SourceLines ?? new List<int>()).Where(line => line >= 0).ToList();
+            if (!double.IsFinite(draft.Confidence) || draft.Confidence is < 0 or > 1)
+            {
+                draft.Confidence = 0.8;
+            }
+
+            if (string.IsNullOrWhiteSpace(draft.Title))
+            {
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(draft.Description))
+            {
+                draft.Description = draft.Title;
             }
 
             var item = new ExtractedRequirementDto
@@ -615,8 +624,7 @@ public class AiService : IAiService
         [JsonPropertyName("sourceLines")]
         public List<int> SourceLines { get; set; } = new();
 
-        [JsonRequired]
         [JsonPropertyName("confidence")]
-        public double Confidence { get; set; }
+        public double Confidence { get; set; } = 0.8;
     }
 }

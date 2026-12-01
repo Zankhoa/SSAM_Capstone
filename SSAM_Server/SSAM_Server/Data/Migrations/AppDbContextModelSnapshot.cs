@@ -2465,7 +2465,7 @@ namespace SSAM_Server.Data.Migrations
 
                     b.ToTable("Projects", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Projects_Sdlc", "[sdlc_method] IN ('SCRUM', 'KANBAN', 'CUSTOM')");
+                            t.HasCheckConstraint("CK_Projects_Sdlc", "[sdlc_method] IN ('WATERFALL', 'SCRUM', 'KANBAN', 'ITERATIVE', 'V_MODEL', 'SPIRAL', 'RAD', 'CUSTOM')");
                         });
                 });
 

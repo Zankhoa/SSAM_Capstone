@@ -360,6 +360,13 @@ public class InvitationService : IInvitationService
                 await _companyRepository.SaveChangesAsync(ct);
             }
 
+            var pendingJoinReq = await _companyRepository.GetPendingJoinRequestByUserAsync(trackedInvite.CompanyId, userId, ct);
+            if (pendingJoinReq != null)
+            {
+                pendingJoinReq.Status = "approved";
+                await _companyRepository.SaveChangesAsync(ct);
+            }
+
             if (trackedInvite.WorkspaceId.HasValue)
             {
                 var ws = await _workspaceRepository.GetByIdAsync(trackedInvite.WorkspaceId.Value, ct);

@@ -1853,7 +1853,27 @@ public class DocumentService : IDocumentService
                 });
         }
 
-        var items = await _aiService.GenerateRequirementDraftsAsync(fields, request.RawNotes, ct);
+        List<ExtractedRequirementDto> items;
+        try
+        {
+            items = await _aiService.GenerateRequirementDraftsAsync(fields, request.RawNotes, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            var effectiveFields = string.IsNullOrWhiteSpace(fields.MainFlows) && !string.IsNullOrWhiteSpace(request.RawNotes)
+                ? DocumentGeneratorHelper.NormalizeNotes(request.RawNotes)
+                : fields;
+            items = DocumentGeneratorHelper.ExtractRequirementsFromFields(effectiveFields);
+        }
+
+        if (items.Count == 0)
+        {
+            var effectiveFields = string.IsNullOrWhiteSpace(fields.MainFlows) && !string.IsNullOrWhiteSpace(request.RawNotes)
+                ? DocumentGeneratorHelper.NormalizeNotes(request.RawNotes)
+                : fields;
+            items = DocumentGeneratorHelper.ExtractRequirementsFromFields(effectiveFields);
+        }
+
         return ServiceResult<ItemsDto<ExtractedRequirementDto>>.Success(new ItemsDto<ExtractedRequirementDto>(items));
     }
 

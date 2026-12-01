@@ -62,6 +62,7 @@ public class WorkspaceRepository : IWorkspaceRepository
 
     public Task<WorkspaceMember?> GetMemberRecordAsync(long workspaceId, long userId, CancellationToken ct = default)
         => _db.WorkspaceMembers
+            .Include(wm => wm.Role)
             .FirstOrDefaultAsync(wm => wm.WorkspaceId == workspaceId && wm.UserId == userId, ct);
 
     public async Task AddMemberAsync(WorkspaceMember member, CancellationToken ct = default)
