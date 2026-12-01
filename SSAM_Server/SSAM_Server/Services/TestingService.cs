@@ -1313,6 +1313,16 @@ public class TestingService : ITestingService
         if (!auth.IsSuccess) return auth.Cast<SheetLayoutDto>();
 
         var layout = NormalizeLayout(request);
+        if (layout.DocumentIds.Count > 0)
+        {
+            var valid = await _db.DocumentNodes
+                .AsNoTracking()
+                .Where(d => d.ProjectId == plan.ProjectId && !d.IsDeleted && layout.DocumentIds.Contains(d.Id))
+                .Select(d => d.Id)
+                .ToListAsync(ct);
+            var validSet = valid.ToHashSet();
+            layout.DocumentIds = layout.DocumentIds.Where(validSet.Contains).ToList();
+        }
         plan.SheetLayout = JsonSerializer.Serialize(layout, JsonOptions);
         plan.UpdatedAt = _clock.GetUtcNow().UtcDateTime;
         await _db.SaveChangesAsync(ct);
@@ -2191,9 +2201,13 @@ public class TestingService : ITestingService
                 .FirstOrDefaultAsync(ct);
         }
 
+        var layout = ParseLayout(plan.SheetLayout);
+        if (layout.DocumentIds.Count == 0)
+            return ServiceResult<ItemsDto<TraceRowDto>>.Success(new ItemsDto<TraceRowDto>(new List<TraceRowDto>()));
+
         var docs = await _db.DocumentNodes
             .AsNoTracking()
-            .Where(d => d.ProjectId == plan.ProjectId && !d.IsDeleted && d.Kind == DocumentNodeKinds.Page)
+            .Where(d => d.ProjectId == plan.ProjectId && !d.IsDeleted && d.Kind == DocumentNodeKinds.Page && layout.DocumentIds.Contains(d.Id))
             .OrderBy(d => d.SortOrder)
             .ThenBy(d => d.Id)
             .ToListAsync(ct);
@@ -2294,7 +2308,7 @@ public class TestingService : ITestingService
                     DocumentCode = docCode,
                     DocumentTitle = doc.Title,
                     ReqUid = r.ReqUid,
-                    ReqKey = $"{docCode}:{r.ReqUid}",
+                    ReqKey = $"{docCode}:{RequirementKeys.Display(r.ReqUid, r.SortOrder)}",
                     Title = r.Title,
                     AnchorId = r.AnchorId,
                     Changed = changed,
@@ -3232,7 +3246,7 @@ public class TestingService : ITestingService
                             DocumentCode = docCode,
                             DocumentTitle = docTitle,
                             ReqUid = l.ReqUid,
-                            ReqKey = rItem != null ? $"{docCode}:{l.ReqUid}" : null,
+                            ReqKey = rItem != null ? $"{docCode}:{RequirementKeys.Display(l.ReqUid, rItem.SortOrder)}" : null,
                             Title = rItem?.Title,
                             AnchorId = rItem?.AnchorId,
                             Changed = l.ChangedVersionLabel != null,
@@ -3743,7 +3757,8 @@ public class TestingService : ITestingService
             Order = order,
             Labels = input.Labels ?? new Dictionary<string, string>(),
             Widths = input.Widths ?? new Dictionary<string, int>(),
-            CustomColumns = input.CustomColumns ?? new List<CustomColumnDto>()
+            CustomColumns = input.CustomColumns ?? new List<CustomColumnDto>(),
+            DocumentIds = (input.DocumentIds ?? new List<long>()).Where(id => id > 0).Distinct().ToList()
         };
     }
 

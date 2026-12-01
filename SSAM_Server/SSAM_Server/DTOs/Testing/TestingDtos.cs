@@ -83,6 +83,9 @@ public class SheetLayoutDto
     public Dictionary<string, string> Labels { get; set; } = new();
     public Dictionary<string, int> Widths { get; set; } = new();
     public List<CustomColumnDto> CustomColumns { get; set; } = new();
+
+    /// <summary>Id tài liệu (DocumentNode) gắn vào bộ test làm nguồn REQ.</summary>
+    public List<long> DocumentIds { get; set; } = new();
 }
 
 // =========================================================================

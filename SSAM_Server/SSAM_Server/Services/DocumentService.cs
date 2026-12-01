@@ -2270,9 +2270,7 @@ public class DocumentService : IDocumentService
     {
         var acStrings = SafeDeserialize<List<string>>(r.AcceptanceCriteria) ?? new List<string>();
         var acDtos = acStrings.Select(s => new AcceptanceCriterionDto { Text = s, Checked = true }).ToList();
-        var reqKey = r.ReqUid.StartsWith("REQ-", StringComparison.OrdinalIgnoreCase) && r.ReqUid.Length <= 8
-            ? r.ReqUid.ToUpperInvariant()
-            : $"REQ-{(index >= 0 ? index + 1 : r.SortOrder + 1):D2}";
+        var reqKey = RequirementKeys.Display(r.ReqUid, r.SortOrder, index);
 
         return new RequirementItemDto
         {
