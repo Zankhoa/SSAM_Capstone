@@ -1908,7 +1908,7 @@ public class DocumentService : IDocumentService
                 var reqUid = await _db.AllocateReqUidAsync(projectId, innerCt);
                 var acceptanceCriteria = item.AcceptanceCriteria ?? new List<string>();
                 var diagram = item.Diagram;
-                if (docType == DocumentTypes.Srs &&
+                if (docType is DocumentTypes.Srs or DocumentTypes.Sds &&
                     (diagram is null || string.IsNullOrWhiteSpace(diagram.Mermaid)))
                 {
                     diagram = DiagramGeneratorHelper.TryGenerateDiagram(
@@ -1937,6 +1937,7 @@ public class DocumentService : IDocumentService
                 DocumentTypes.Srs => DocumentGeneratorHelper.BuildSrsGeneratedContentJson(fields, generatedItems),
                 DocumentTypes.Brd => DocumentGeneratorHelper.BuildBrdGeneratedContentJson(fields, generatedItems),
                 DocumentTypes.Urd => DocumentGeneratorHelper.BuildUrdGeneratedContentJson(fields, generatedItems),
+                DocumentTypes.Sds => DocumentGeneratorHelper.BuildSdsGeneratedContentJson(generatedItems),
                 _ => DocumentGeneratorHelper.BuildGeneratedContentJson(fields, generatedItems)
             };
             using var jsonDoc = JsonDocument.Parse(contentJson);

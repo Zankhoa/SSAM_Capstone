@@ -16,6 +16,7 @@ namespace SSAM_Server.Services;
 public class AiTaskService : IAiTaskService
 {
     private const int MaxInputLength = 40000;
+    private const int DocumentChatMaxOutputTokens = 8192;
     private readonly IAiRepository _db;
     private readonly IChatClient _chatClient;
     private readonly IProjectAccessGuard _accessGuard;
@@ -246,7 +247,20 @@ public class AiTaskService : IAiTaskService
             new(ChatRole.User, input)
         };
 
-        var response = await _chatClient.GetResponseAsync(messages, cancellationToken: ct);
+        var response = request.Task == "doc-chat"
+            ? await _chatClient.GetResponseAsync(
+                messages,
+                new ChatOptions { MaxOutputTokens = DocumentChatMaxOutputTokens },
+                cancellationToken: ct)
+            : await _chatClient.GetResponseAsync(messages, cancellationToken: ct);
+        if (request.Task == "doc-chat" && response.FinishReason == ChatFinishReason.Length)
+        {
+            _logger.LogWarning(
+                "AI document chat response reached the {MaxOutputTokens}-token output limit. Model: {Model}.",
+                DocumentChatMaxOutputTokens,
+                response.ModelId ?? _options.DefaultModel);
+        }
+
         if (string.IsNullOrWhiteSpace(response.Text))
         {
             _logger.LogWarning("AI task {Task} returned an empty response for project {ProjectId}.", request.Task, projectId);
@@ -281,6 +295,19 @@ public class AiTaskService : IAiTaskService
 
                 var requestedReferences = TryGetStringArray(document.RootElement, "refs");
                 var citations = AiCitationMapper.Resolve(requestedReferences, documentChatSources);
+                var edits = ParseDocumentChatEdits(document.RootElement);
+                var requestedEditCount = document.RootElement.TryGetProperty("edits", out var editsElement) &&
+                                         editsElement.ValueKind == JsonValueKind.Array
+                    ? editsElement.GetArrayLength()
+                    : 0;
+                if (requestedEditCount != edits.Count)
+                {
+                    _logger.LogWarning(
+                        "Discarded {Count} malformed or excess document edit proposals for project {ProjectId}.",
+                        requestedEditCount - edits.Count,
+                        projectId);
+                }
+
                 var distinctReferenceCount = requestedReferences
                     .Where(reference => !string.IsNullOrWhiteSpace(reference))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -312,6 +339,7 @@ public class AiTaskService : IAiTaskService
                         answer,
                         refs = citations.Select(citation => citation.Reference).ToList(),
                         citations,
+                        edits,
                         conversationId = documentChatConversation.Id
                     }, new JsonSerializerOptions(JsonSerializerDefaults.Web))
                 });
@@ -355,7 +383,14 @@ public class AiTaskService : IAiTaskService
             "doc-chat" =>
                 "Answer the question using only the server-retrieved document and requirement context and any selected quote. If it does not contain the answer, say so. " +
                 "For refs, return only citation keys shown in the retrieved context. " +
-                "Output shape: {\"answer\":\"...\",\"refs\":[\"citation key\",...]}",
+                "Never make changes directly. Only when the user explicitly asks to add a requirement, create a table, or draw a diagram, " +
+                "include one reviewable proposal in edits; otherwise return edits as an empty array. " +
+                "A requirement proposal must include a concise title, grounded description, at least one testable acceptance criterion, and priority. " +
+                "A table proposal must include headers and rows with matching column counts. A diagram proposal must contain Mermaid source only. " +
+                "Output shape: {\"answer\":\"...\",\"refs\":[\"citation key\",...],\"edits\":[]} or " +
+                "{\"answer\":\"...\",\"refs\":[\"citation key\",...],\"edits\":[{\"type\":\"requirement\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":[\"...\"],\"priority\":\"MEDIUM\"}]} " +
+                "or {\"answer\":\"...\",\"refs\":[\"citation key\",...],\"edits\":[{\"type\":\"table\",\"headers\":[\"...\"],\"rows\":[[\"...\"]]}]} " +
+                "or {\"answer\":\"...\",\"refs\":[\"citation key\",...],\"edits\":[{\"type\":\"diagram\",\"mermaid\":\"flowchart TD\\n A-->B\"}]}",
             "notes-to-doc" =>
                 "Turn meeting notes into grounded draft requirements. Output shape: " +
                 "{\"scope\":\"...\",\"actors\":[\"...\"],\"requirements\":[{\"title\":\"...\",\"description\":\"...\",\"priority\":\"HIGH|MEDIUM|LOW\",\"acceptance_criteria\":[\"...\"]}],\"business_rules\":[\"...\"],\"open_questions\":[\"...\"]}",
@@ -402,4 +437,84 @@ public class AiTaskService : IAiTaskService
                 .Select(item => item.GetString()!)
                 .ToList()
             : new List<string>();
+
+    private static List<object> ParseDocumentChatEdits(JsonElement response)
+    {
+        if (!response.TryGetProperty("edits", out var edits) || edits.ValueKind != JsonValueKind.Array)
+        {
+            return new List<object>();
+        }
+
+        var validEdits = new List<object>();
+        foreach (var edit in edits.EnumerateArray().Take(3))
+        {
+            if (edit.ValueKind != JsonValueKind.Object) continue;
+
+            var type = TryGetString(edit, "type");
+            if (type == "requirement")
+            {
+                var title = TryGetString(edit, "title").Trim();
+                var description = TryGetString(edit, "description").Trim();
+                var priority = TryGetString(edit, "priority");
+                var criteria = TryGetStringArray(edit, "acceptanceCriteria")
+                    .Select(item => item.Trim())
+                    .Where(item => item.Length is > 0 and <= 500)
+                    .Take(10)
+                    .ToList();
+                if (title.Length is 0 or > 200 ||
+                    description.Length > 3000 ||
+                    criteria.Count == 0 ||
+                    priority is not ("HIGH" or "MEDIUM" or "LOW"))
+                {
+                    continue;
+                }
+
+                validEdits.Add(new
+                {
+                    type,
+                    title,
+                    description,
+                    acceptanceCriteria = criteria,
+                    priority
+                });
+            }
+            else if (type == "table" &&
+                     edit.TryGetProperty("headers", out var headersElement) &&
+                     headersElement.ValueKind == JsonValueKind.Array &&
+                     edit.TryGetProperty("rows", out var rowsElement) &&
+                     rowsElement.ValueKind == JsonValueKind.Array)
+            {
+                var headers = headersElement.EnumerateArray()
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()!.Trim())
+                    .ToList();
+                var rows = rowsElement.EnumerateArray()
+                    .Take(30)
+                    .Select(row => row.ValueKind == JsonValueKind.Array
+                        ? row.EnumerateArray()
+                            .Where(cell => cell.ValueKind == JsonValueKind.String)
+                            .Select(cell => cell.GetString()!.Trim())
+                            .ToList()
+                        : new List<string>())
+                    .ToList();
+                if (headers.Count is < 1 or > 8 ||
+                    headers.Any(header => header.Length is 0 or > 120) ||
+                    rows.Count == 0 ||
+                    rows.Any(row => row.Count != headers.Count || row.Any(cell => cell.Length > 500)))
+                {
+                    continue;
+                }
+
+                validEdits.Add(new { type, headers, rows });
+            }
+            else if (type == "diagram")
+            {
+                var mermaid = TryGetString(edit, "mermaid").Trim();
+                if (mermaid.Length is 0 or > 8000) continue;
+                validEdits.Add(new { type, mermaid });
+            }
+        }
+
+        return validEdits;
+    }
 }
