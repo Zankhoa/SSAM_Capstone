@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SSAM_Server.Data;
 using SSAM_Server.Interfaces.Services;
 using SSAM_Server.Models;
+using SSAM_Server.Security;
 
 namespace SSAM_Server.Services.Common;
 
@@ -191,6 +192,50 @@ public class RequirementSyncService : IRequirementSyncService
                     msg,
                     $"/projects/{node.ProjectId}/tests",
                     ct);
+            }
+        }
+
+        // Notify owners / designers of Layouts & Screens generated from or linked to this document when version increases
+        if (approvedVersion.BaseVersionId.HasValue)
+        {
+            var affectedScreens = await _db.ProjectScreens
+                .AsNoTracking()
+                .Where(s => s.ProjectId == node.ProjectId && s.DocumentId == documentId && s.UpdatedAt < now)
+                .ToListAsync(ct);
+
+            if (affectedScreens.Count > 0)
+            {
+                var designerIds = await _db.ProjectMembers
+                    .AsNoTracking()
+                    .Where(pm => pm.ProjectId == node.ProjectId &&
+                                 pm.IsActive &&
+                                 pm.Role.RolePermissions.Any(rp =>
+                                     rp.Permission.Code == PermissionKeys.FigmaCreate ||
+                                     rp.Permission.Code == PermissionKeys.FigmaUpdate ||
+                                     rp.Permission.Code == PermissionKeys.FigmaArchive))
+                    .Select(pm => pm.UserId)
+                    .ToListAsync(ct);
+
+                var targetUserIds = affectedScreens
+                    .Select(s => s.CreatedById)
+                    .Concat(designerIds)
+                    .Distinct()
+                    .Where(uid => uid != actorUserId)
+                    .ToList();
+
+                var sampleTitles = string.Join(", ", affectedScreens.Select(s => s.Title).Distinct().Take(3));
+                var layoutMsg = $"{affectedScreens.Count} layout/màn hình ({sampleTitles}) cần cập nhật do {node.Code ?? node.Title} tăng lên v{approvedVersion.Label}.";
+
+                foreach (var uid in targetUserIds)
+                {
+                    await _notifications.NotifyAsync(
+                        uid,
+                        "LAYOUT_DOC_CHANGED",
+                        "Cảnh báo tài liệu ảnh hưởng Layout",
+                        layoutMsg,
+                        $"/projects/{node.ProjectId}/screens",
+                        ct);
+                }
             }
         }
     }

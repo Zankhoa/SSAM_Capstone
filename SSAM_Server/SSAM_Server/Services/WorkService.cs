@@ -365,9 +365,10 @@ public class WorkService : IWorkService
 
         var items = new List<WorkItemDto>();
 
-        // 1. Document work items (matching docWorkRules.ts)
+        // 1. Document work items (matching docWorkRules.ts), gated by document.view permission
         foreach (var d in docWork.PendingApprovals)
         {
+            if (!projectMap.TryGetValue(d.ProjectId, out var pInfo) || !pInfo.CanViewDocs) continue;
             items.Add(new WorkItemDto
             {
                 Id = $"doc-approve-{d.DocumentId}-{d.VersionId}",
@@ -397,6 +398,7 @@ public class WorkService : IWorkService
 
         foreach (var d in docWork.ChangesRequested)
         {
+            if (!projectMap.TryGetValue(d.ProjectId, out var pInfo) || !pInfo.CanViewDocs) continue;
             items.Add(new WorkItemDto
             {
                 Id = $"doc-fix-{d.DocumentId}-{d.VersionId}",
@@ -426,6 +428,7 @@ public class WorkService : IWorkService
 
         foreach (var m in docWork.MentionsAndComments)
         {
+            if (!projectMap.TryGetValue(m.ProjectId, out var pInfo) || !pInfo.CanViewDocs) continue;
             items.Add(new WorkItemDto
             {
                 Id = $"doc-mention-{m.Id}",
@@ -462,6 +465,7 @@ public class WorkService : IWorkService
 
         foreach (var r in docWork.StaleRequirements)
         {
+            if (!projectMap.TryGetValue(r.ProjectId, out var pInfo) || !pInfo.CanViewDocs) continue;
             items.Add(new WorkItemDto
             {
                 Id = $"req-stale-{r.DocumentId}-{r.ReqUid}-{r.VersionId}",
@@ -502,6 +506,7 @@ public class WorkService : IWorkService
 
         foreach (var d in docWork.MyDrafts)
         {
+            if (!projectMap.TryGetValue(d.ProjectId, out var pInfo) || !pInfo.CanViewDocs) continue;
             items.Add(new WorkItemDto
             {
                 Id = $"doc-draft-{d.DocumentId}-{d.VersionId}",
@@ -529,16 +534,23 @@ public class WorkService : IWorkService
             });
         }
 
-                // 2. Issue & Test v2 work items (matching issueWorkRules.ts)
+                // 2. Issue & Test v2 work items (matching issueWorkRules.ts), gated by module permissions
         if (projectIds.Count > 0)
         {
-            var myIssues = await _db.Issues
+            var issueProjectIds = accessibleProjects
+                .Where(p => p.CanViewIssues)
+                .Select(p => p.Project.Id)
+                .ToList();
+
+            var myIssues = issueProjectIds.Count == 0
+                ? new List<Issue>()
+                : await _db.Issues
                 .AsNoTracking()
                 .Include(i => i.Status)
                 .Include(i => i.Assignee)
                 .Include(i => i.Reporter)
                 .Include(i => i.RequirementLinks)
-                .Where(i => projectIds.Contains(i.ProjectId) &&
+                .Where(i => issueProjectIds.Contains(i.ProjectId) &&
                             !i.IsDeleted &&
                             i.AssigneeId == myId &&
                             i.Status.Category != "DONE")
@@ -656,8 +668,15 @@ public class WorkService : IWorkService
                 });
             }
 
-            // Test v2 work items (TEST_RERUN, TEST_NOT_RUN, TEST_FAILED_MINE, REQ_WITHOUT_TEST)
-            var openPlans = await _db.TestPlans
+            // Test v2 work items (TEST_RERUN, TEST_NOT_RUN, TEST_FAILED_MINE, REQ_WITHOUT_TEST), gated by testcase.view
+            var testProjectIds = accessibleProjects
+                .Where(p => p.CanViewTests)
+                .Select(p => p.Project.Id)
+                .ToList();
+
+            var openPlans = testProjectIds.Count == 0
+                ? new List<TestPlan>()
+                : await _db.TestPlans
                 .AsNoTracking()
                 .Include(p => p.CreatedBy)
                 .Include(p => p.Environments.Where(e => !e.IsDeleted))
@@ -665,7 +684,7 @@ public class WorkService : IWorkService
                 .Include(p => p.Modules)
                     .ThenInclude(m => m.Assignments)
                         .ThenInclude(a => a.Assignee)
-                .Where(p => projectIds.Contains(p.ProjectId) && p.Status == TestPlanStatuses.Open)
+                .Where(p => testProjectIds.Contains(p.ProjectId) && p.Status == TestPlanStatuses.Open)
                 .ToListAsync(ct);
 
             var openPlanIds = openPlans.Select(p => p.Id).ToList();
@@ -947,6 +966,65 @@ public class WorkService : IWorkService
                     });
                 }
             }
+            // 3. Layout / Screen work items when linked document version increased, gated by figma permissions
+            var screenProjectIds = accessibleProjects
+                .Where(p => p.CanViewScreens)
+                .Select(p => p.Project.Id)
+                .ToList();
+
+            if (screenProjectIds.Count > 0)
+            {
+                var screens = await _db.ProjectScreens
+                    .AsNoTracking()
+                    .Include(s => s.Document)
+                        .ThenInclude(d => d!.BaselineVersion)
+                    .Include(s => s.CreatedBy)
+                    .Where(s => screenProjectIds.Contains(s.ProjectId) &&
+                                s.DocumentId != null &&
+                                s.Document != null &&
+                                !s.Document.IsDeleted &&
+                                s.Document.BaselineVersionId != null &&
+                                s.Document.BaselineVersion != null &&
+                                s.Document.BaselineVersion.BaseVersionId != null)
+                    .ToListAsync(ct);
+
+                foreach (var s in screens)
+                {
+                    var doc = s.Document!;
+                    var baseVer = doc.BaselineVersion!;
+                    var docUpdatedAt = baseVer.ReviewedAt ?? baseVer.UpdatedAt;
+                    if (docUpdatedAt <= s.UpdatedAt) continue;
+
+                    var pInfo = projectMap[s.ProjectId];
+                    var kindLabel = s.Kind == "LAYOUT" ? "layout" : "màn hình";
+                    var noteText = $"{doc.Code ?? doc.Title} vừa lên bản v{baseVer.Label} — kiểm tra lại {kindLabel}";
+
+                    items.Add(new WorkItemDto
+                    {
+                        Id = $"layout-doc-changed-{s.Id}",
+                        Source = "SCREEN",
+                        Kind = "LAYOUT_DOC_CHANGED",
+                        Priority = "HIGH",
+                        Urgency = 80,
+                        RoleHint = "DESIGNER",
+                        ProjectId = s.ProjectId,
+                        ProjectKey = pInfo.Project.Key,
+                        ProjectName = pInfo.Project.Name,
+                        Code = doc.Code,
+                        VersionLabel = baseVer.Label,
+                        Title = s.Title,
+                        Subtitle = noteText,
+                        Note = noteText,
+                        Badge = "Tài liệu vừa đổi",
+                        CtaLabel = "Xem layout",
+                        Href = $"/projects/{s.ProjectId}/screens",
+                        Actor = MapUserRef(s.CreatedBy),
+                        UpdatedAt = FormatUtc(docUpdatedAt),
+                        DocumentId = s.DocumentId,
+                        VersionId = doc.BaselineVersionId
+                    });
+                }
+            }
         }
 
         // Sort by Priority (URGENT > HIGH > NORMAL > LOW) then UpdatedAt DESC
@@ -973,7 +1051,11 @@ public class WorkService : IWorkService
         bool CanEdit,
         bool CanApprove,
         bool CanExecuteTests,
-        bool CanManageTests
+        bool CanManageTests,
+        bool CanViewDocs,
+        bool CanViewIssues,
+        bool CanViewTests,
+        bool CanViewScreens
     );
 
     private async Task<List<AccessibleProjectInfo>> GetAccessibleProjectsAsync(
@@ -1010,8 +1092,19 @@ public class WorkService : IWorkService
         foreach (var p in projects)
         {
             var perms = await _permissions.GetProjectPermissionsAsync(userId, p.Id, ct);
+            var canViewDocs = perms.Contains(PermissionKeys.DocumentView, StringComparer.OrdinalIgnoreCase);
+            var canViewIssues = perms.Contains(PermissionKeys.IssueView, StringComparer.OrdinalIgnoreCase);
+            var canViewTests = perms.Contains(PermissionKeys.TestCaseView, StringComparer.OrdinalIgnoreCase);
+            var canViewScreens =
+                perms.Contains(PermissionKeys.FigmaCreate, StringComparer.OrdinalIgnoreCase) ||
+                perms.Contains(PermissionKeys.FigmaUpdate, StringComparer.OrdinalIgnoreCase) ||
+                perms.Contains(PermissionKeys.FigmaArchive, StringComparer.OrdinalIgnoreCase);
+
             if (!perms.Contains(PermissionKeys.ProjectView, StringComparer.OrdinalIgnoreCase) &&
-                !perms.Contains(PermissionKeys.DocumentView, StringComparer.OrdinalIgnoreCase))
+                !canViewDocs &&
+                !canViewIssues &&
+                !canViewTests &&
+                !canViewScreens)
             {
                 continue;
             }
@@ -1021,7 +1114,11 @@ public class WorkService : IWorkService
                 CanEdit: perms.Contains(PermissionKeys.DocumentUpdate, StringComparer.OrdinalIgnoreCase),
                 CanApprove: perms.Contains(PermissionKeys.DocumentApprove, StringComparer.OrdinalIgnoreCase),
                 CanExecuteTests: perms.Contains(PermissionKeys.TestcaseExecute, StringComparer.OrdinalIgnoreCase),
-                CanManageTests: perms.Contains(PermissionKeys.TestCaseManage, StringComparer.OrdinalIgnoreCase)
+                CanManageTests: perms.Contains(PermissionKeys.TestCaseManage, StringComparer.OrdinalIgnoreCase),
+                CanViewDocs: canViewDocs,
+                CanViewIssues: canViewIssues,
+                CanViewTests: canViewTests,
+                CanViewScreens: canViewScreens
             ));
         }
 

@@ -18,4 +18,5 @@ public class WorkRepository : RepositoryBase, IWorkRepository
     public IQueryable<TestPlan> TestPlans => _db.TestPlans;
     public IQueryable<TestCase> TestCases => _db.TestCases;
     public IQueryable<TestCaseRequirementLink> TestCaseRequirementLinks => _db.TestCaseRequirementLinks;
+    public IQueryable<ProjectScreen> ProjectScreens => _db.ProjectScreens;
 }

@@ -351,7 +351,16 @@ public class KanbanService : IKanbanService
                 request.SprintId = parent.SprintId;
         }
 
-        if (!request.SprintId.HasValue)
+        var statusPhaseName = await _db.WorkflowStatuses
+            .AsNoTracking()
+            .Where(s => s.Id == statusId)
+            .Select(s => s.Phase.Name)
+            .FirstOrDefaultAsync(ct);
+
+        var isSprintExecutionPhase = !string.IsNullOrWhiteSpace(statusPhaseName) &&
+            statusPhaseName.Contains("Sprint Execution", StringComparison.OrdinalIgnoreCase);
+
+        if (isSprintExecutionPhase && !request.SprintId.HasValue)
         {
             return ServiceResult<IssueDetailDto>.ValidationFailure(new Dictionary<string, string[]>
             {
@@ -359,11 +368,14 @@ public class KanbanService : IKanbanService
             });
         }
 
-        var sprintExists = await _db.Sprints
-            .AsNoTracking()
-            .AnyAsync(s => s.Id == request.SprintId.Value && s.ProjectId == projectId, ct);
-        if (!sprintExists)
-            return ServiceResult<IssueDetailDto>.NotFound("SPRINT_NOT_FOUND", "Sprint not found in project.");
+        if (request.SprintId.HasValue)
+        {
+            var sprintExists = await _db.Sprints
+                .AsNoTracking()
+                .AnyAsync(s => s.Id == request.SprintId.Value && s.ProjectId == projectId, ct);
+            if (!sprintExists)
+                return ServiceResult<IssueDetailDto>.NotFound("SPRINT_NOT_FOUND", "Sprint not found in project.");
+        }
 
         var userId = _currentUser.UserId;
         var now = _clock.GetUtcNow().UtcDateTime;

@@ -14,4 +14,5 @@ public interface IWorkRepository : IRepositoryBase
     IQueryable<TestPlan> TestPlans { get; }
     IQueryable<TestCase> TestCases { get; }
     IQueryable<TestCaseRequirementLink> TestCaseRequirementLinks { get; }
+    IQueryable<ProjectScreen> ProjectScreens { get; }
 }

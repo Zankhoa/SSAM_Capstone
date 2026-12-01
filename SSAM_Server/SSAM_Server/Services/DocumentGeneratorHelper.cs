@@ -22,22 +22,55 @@ public static partial class DocumentGeneratorHelper
         var mainFlows = new List<string>();
         var businessRules = new List<string>();
 
+        var knownActors = new (string Pattern, string Label)[]
+        {
+            ("chủ sở hữu workspace", "Chủ sở hữu workspace"),
+            ("workspace owner", "Workspace Owner"),
+            ("quản trị viên workspace", "Quản trị viên workspace"),
+            ("workspace administrator", "Workspace Administrator"),
+            ("quản trị viên", "Quản trị viên"),
+            ("quản lý dự án", "Quản lý dự án (PM)"),
+            ("project manager", "Project Manager"),
+            ("chuyên viên phân tích nghiệp vụ", "Chuyên viên phân tích nghiệp vụ (BA)"),
+            ("business analyst", "Business Analyst"),
+            ("lập trình viên", "Lập trình viên (Dev)"),
+            ("developer", "Developer"),
+            ("kiểm thử viên", "Kiểm thử viên (QA/Tester)"),
+            ("tester", "Tester"),
+            ("người đánh giá", "Người đánh giá (Reviewer)"),
+            ("người xem", "Người xem (Viewer)"),
+            ("người dùng", "Người dùng"),
+        };
+
+        var ruleKeywords = new[]
+        {
+            "phải ", "không được", "bắt buộc", "tối đa", "tối thiểu",
+            "quy tắc", "ràng buộc", "trừ khi", "xác thực quyền",
+            "cách ly", "bảo vệ", "nhật ký kiểm toán", "xóa mềm"
+        };
+
         string currentSection = "scope";
 
         foreach (var line in lines)
         {
-            var lower = line.ToLowerInvariant();
-            if (lower.StartsWith("phạm vi") || lower.StartsWith("scope") || lower.StartsWith("mục tiêu") || lower.StartsWith("bối cảnh"))
+            var isHeading = line.StartsWith('#');
+            var normalizedHeader = System.Text.RegularExpressions.Regex
+                .Replace(line, @"^(#{1,6}\s*|(\d+[\.\)]\s*)|[\-\*•]+\s*|\*\*)", "")
+                .Replace("**", "")
+                .Trim();
+            var lower = normalizedHeader.ToLowerInvariant();
+
+            if (lower.StartsWith("phạm vi") || lower.StartsWith("scope") || lower.StartsWith("mục tiêu") || lower.StartsWith("bối cảnh") || lower.StartsWith("tổng quan") || lower.StartsWith("chủ đề"))
             {
                 currentSection = "scope";
-                var afterColon = AfterColon(line);
+                var afterColon = AfterColon(normalizedHeader);
                 if (!string.IsNullOrWhiteSpace(afterColon)) scopeParts.Add(afterColon);
                 continue;
             }
-            if (lower.StartsWith("tác nhân") || lower.StartsWith("actor") || lower.StartsWith("người dùng") || lower.StartsWith("vai trò"))
+            if (lower.StartsWith("tác nhân") || lower.StartsWith("actor") || (isHeading && (lower.Contains("vai trò") || lower.Contains("tác nhân"))))
             {
                 currentSection = "actors";
-                var afterColon = AfterColon(line);
+                var afterColon = AfterColon(normalizedHeader);
                 if (!string.IsNullOrWhiteSpace(afterColon))
                 {
                     foreach (var a in afterColon.Split(new[] { ',', ';', '/' }, StringSplitOptions.RemoveEmptyEntries))
@@ -48,31 +81,48 @@ public static partial class DocumentGeneratorHelper
                 }
                 continue;
             }
-            if (lower.StartsWith("luồng") || lower.StartsWith("flow") || lower.StartsWith("chức năng") || lower.StartsWith("tính năng"))
+            if (lower.StartsWith("luồng") || lower.StartsWith("flow") || lower.StartsWith("chức năng") || lower.StartsWith("tính năng") || (isHeading && (lower.Contains("quy trình") || lower.Contains("quản lý") || lower.Contains("tạo ") || lower.Contains("tích hợp") || lower.Contains("tác vụ"))))
             {
                 currentSection = "flows";
-                var afterColon = AfterColon(line);
+                var afterColon = AfterColon(normalizedHeader);
                 if (!string.IsNullOrWhiteSpace(afterColon)) mainFlows.Add(afterColon);
                 continue;
             }
-            if (lower.StartsWith("quy tắc") || lower.StartsWith("rule") || lower.StartsWith("ràng buộc") || lower.StartsWith("điều kiện"))
+            if (lower.StartsWith("quy tắc") || lower.StartsWith("rule") || lower.StartsWith("ràng buộc") || lower.StartsWith("điều kiện") || (isHeading && (lower.Contains("phi chức năng") || lower.Contains("bảo mật") || lower.Contains("quyết định"))))
             {
                 currentSection = "rules";
-                var afterColon = AfterColon(line);
+                var afterColon = AfterColon(normalizedHeader);
                 if (!string.IsNullOrWhiteSpace(afterColon)) businessRules.Add(afterColon);
                 continue;
             }
 
-            var cleaned = BulletPrefixRegex().Replace(line, "").Trim();
+            var cleaned = BulletPrefixRegex().Replace(line, "").Replace("**", "").Trim();
             if (string.IsNullOrEmpty(cleaned)) continue;
+
+            var cleanedLower = cleaned.ToLowerInvariant();
+            foreach (var (pattern, label) in knownActors)
+            {
+                if (cleanedLower.Contains(pattern, StringComparison.Ordinal))
+                    actors.Add(label);
+            }
 
             switch (currentSection)
             {
                 case "actors":
-                    actors.Add(cleaned);
+                    if (cleaned.Length <= 80 && !cleaned.Contains('.'))
+                        actors.Add(cleaned);
+                    else
+                    {
+                        if (ruleKeywords.Any(k => cleanedLower.Contains(k, StringComparison.Ordinal)))
+                            businessRules.Add(cleaned);
+                        else
+                            mainFlows.Add(cleaned);
+                    }
                     break;
                 case "flows":
                     mainFlows.Add(cleaned);
+                    if (ruleKeywords.Any(k => cleanedLower.Contains(k, StringComparison.Ordinal)))
+                        businessRules.Add(cleaned);
                     break;
                 case "rules":
                     businessRules.Add(cleaned);
@@ -81,6 +131,8 @@ public static partial class DocumentGeneratorHelper
                     if (line.StartsWith('-') || line.StartsWith('*') || line.StartsWith('•') || char.IsDigit(line[0]))
                     {
                         mainFlows.Add(cleaned);
+                        if (ruleKeywords.Any(k => cleanedLower.Contains(k, StringComparison.Ordinal)))
+                            businessRules.Add(cleaned);
                     }
                     else
                     {
@@ -94,8 +146,8 @@ public static partial class DocumentGeneratorHelper
         {
             Scope = string.Join(" ", scopeParts),
             Actors = string.Join(", ", actors.Distinct()),
-            MainFlows = string.Join("\n", mainFlows.Select(f => $"• {f}")),
-            BusinessRules = string.Join("\n", businessRules.Select(r => $"• {r}"))
+            MainFlows = string.Join("\n", mainFlows.Distinct().Select(f => $"• {f}")),
+            BusinessRules = string.Join("\n", businessRules.Distinct().Select(r => $"• {r}"))
         };
     }
 
