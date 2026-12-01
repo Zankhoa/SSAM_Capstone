@@ -564,6 +564,79 @@ public static partial class DocumentGeneratorHelper
         return doc.ToJsonString();
     }
 
+    public static string BuildSdsGeneratedContentJson(
+        IReadOnlyList<GeneratedItemDto> generatedItems)
+    {
+        var content = new JsonArray();
+
+        content.Add(DocumentContentHelper.MakeHeading(1, "I. High Level Design"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "1. Software Architecture"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "2. Package Diagram"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "3. Database Design"));
+        var databaseTableHeaders = new[] { "Column", "Data Type", "Constraints / Description" };
+        content.Add(DocumentContentHelper.MakeHeading(3, "3.1 table_name1"));
+        content.Add(DocumentContentHelper.MakeTable(
+            databaseTableHeaders,
+            new[] { new[] { string.Empty, string.Empty, string.Empty } }));
+        content.Add(DocumentContentHelper.MakeHeading(3, "3.2 users"));
+        content.Add(DocumentContentHelper.MakeTable(
+            databaseTableHeaders,
+            new[] { new[] { string.Empty, string.Empty, string.Empty } }));
+        content.Add(DocumentContentHelper.MakeHeading(3, "3.3 table_name3"));
+        content.Add(DocumentContentHelper.MakeTable(
+            databaseTableHeaders,
+            new[] { new[] { string.Empty, string.Empty, string.Empty } }));
+
+        content.Add(DocumentContentHelper.MakeHeading(1, "II. Detailed Code Design"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "Requirement Traceability"));
+        content.Add(MakeRequirementSummaryTable(generatedItems));
+        for (var i = 0; i < generatedItems.Count; i++)
+        {
+            var item = generatedItems[i];
+            content.Add(DocumentContentHelper.MakeReqHeading(
+                2,
+                $"{item.ReqUid} — {item.Title}",
+                item.ReqUid,
+                item.Priority));
+            if (!string.IsNullOrWhiteSpace(item.Description))
+            {
+                content.Add(DocumentContentHelper.MakeParagraph(item.Description.Trim()));
+            }
+
+            if (item.AcceptanceCriteria.Count > 0)
+            {
+                content.Add(DocumentContentHelper.MakeTaskList(item.AcceptanceCriteria));
+            }
+
+            content.Add(DocumentContentHelper.MakeHeading(3, $"{i + 1}.1 Class Diagram"));
+            content.Add(DocumentContentHelper.MakeHeading(3, $"{i + 1}.2 Sequence Diagram Name1"));
+            content.Add(DocumentContentHelper.MakeHeading(3, $"{i + 1}.3 Sequence Diagram Name2"));
+            if (item.Diagram is not null && !string.IsNullOrWhiteSpace(item.Diagram.Mermaid))
+            {
+                content.Add(DocumentContentHelper.MakeHeading(3, $"{i + 1}.4 Acceptance Flow Diagram"));
+                content.Add(DocumentContentHelper.MakeCodeBlock("mermaid", item.Diagram.Mermaid));
+            }
+        }
+
+        content.Add(DocumentContentHelper.MakeHeading(1, "III. Design for Non-Functional Requirements"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "1. Security Design"));
+        content.Add(DocumentContentHelper.MakeHeading(3, "1.1 Authentication Flow"));
+        content.Add(DocumentContentHelper.MakeHeading(3, "1.2 Authorization & RBAC Implementation"));
+        content.Add(DocumentContentHelper.MakeHeading(3, "1.3 Data Protection"));
+        content.Add(DocumentContentHelper.MakeHeading(2, "2. Performance & Scalability Design"));
+        content.Add(DocumentContentHelper.MakeHeading(3, "2.1 Caching Strategy"));
+        content.Add(DocumentContentHelper.MakeHeading(3, "2.2 Database Query Optimization"));
+
+        content.Add(DocumentContentHelper.MakeHeading(1, "IV. Other Design Specifications"));
+
+        var doc = new JsonObject
+        {
+            ["type"] = "doc",
+            ["content"] = content
+        };
+        return doc.ToJsonString();
+    }
+
     private static string AfterColon(string line)
     {
         var idx = line.IndexOf(':');
