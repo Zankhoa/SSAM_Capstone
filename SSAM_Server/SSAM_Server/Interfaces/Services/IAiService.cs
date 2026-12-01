@@ -10,6 +10,9 @@ public interface IAiService
     Task<string> GenerateTextAsync(string prompt, CancellationToken cancellationToken = default);
     Task<string> GenerateTextWithImageAsync(string prompt, byte[]? imageBytes, string? mimeType, CancellationToken cancellationToken = default);
     IAsyncEnumerable<string> StreamTextAsync(string prompt, CancellationToken cancellationToken = default);
+    Task<NormalizedFieldsDto> NormalizeDocumentNotesAsync(
+        string rawNotes,
+        CancellationToken cancellationToken = default);
     Task<List<ExtractedRequirementDto>> GenerateRequirementDraftsAsync(
         NormalizedFieldsDto fields,
         string? rawNotes = null,

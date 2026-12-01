@@ -1803,6 +1803,9 @@ public class DocumentService : IDocumentService
         var auth = await _accessGuard.EnsureProjectPermissionAsync(projectId, PermissionKeys.DocumentCreate, ct);
         if (!auth.IsSuccess) return auth.Cast<NormalizedFieldsDto>();
 
+        var aiAuth = await _accessGuard.EnsureProjectPermissionAsync(projectId, PermissionKeys.AiUse, ct);
+        if (!aiAuth.IsSuccess) return aiAuth.Cast<NormalizedFieldsDto>();
+
         var raw = request.RawNotes?.Trim() ?? string.Empty;
         if (raw.Length < 10 || raw.Length > 20000)
         {
@@ -1812,9 +1815,30 @@ public class DocumentService : IDocumentService
             });
         }
 
-        var normalized = DocumentGeneratorHelper.NormalizeNotes(raw);
+        var aiEnabled = await _db.Projects
+            .AsNoTracking()
+            .Where(p => p.Id == projectId)
+            .Select(p => (bool?)p.AiEnabled)
+            .SingleOrDefaultAsync(ct);
+        if (aiEnabled != true)
+        {
+            return ServiceResult<NormalizedFieldsDto>.Forbidden(
+                "AI_DISABLED",
+                "AI features are disabled for this project.");
+        }
+
+        var normalized = await _aiService.NormalizeDocumentNotesAsync(raw, ct);
+        var parsedNotes = DocumentGeneratorHelper.NormalizeNotes(raw);
+        normalized.Scope = PreferExtractedValue(normalized.Scope, parsedNotes.Scope);
+        normalized.Actors = PreferExtractedValue(normalized.Actors, parsedNotes.Actors);
+        normalized.MainFlows = PreferExtractedValue(normalized.MainFlows, parsedNotes.MainFlows);
+        normalized.BusinessRules = PreferExtractedValue(normalized.BusinessRules, parsedNotes.BusinessRules);
+
         return ServiceResult<NormalizedFieldsDto>.Success(normalized);
     }
+
+    private static string PreferExtractedValue(string? aiValue, string fallbackValue) =>
+        string.IsNullOrWhiteSpace(aiValue) ? fallbackValue : aiValue.Trim();
 
     public async Task<ServiceResult<ItemsDto<ExtractedRequirementDto>>> ExtractRequirementsAsync(
         long projectId,
