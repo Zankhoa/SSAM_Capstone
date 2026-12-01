@@ -917,7 +917,7 @@ namespace SSAM_Server.Data.Migrations
 
                     b.ToTable("DocumentNodes", null, t =>
                         {
-                            t.HasCheckConstraint("CK_DocumentNodes_DocType", "([kind] = 'FOLDER' AND [doc_type] IS NULL) OR ([kind] = 'PAGE' AND [doc_type] IN ('URD','BRD','SRS','ADR','UI_SPEC','TEST_PLAN','OTHER'))");
+                            t.HasCheckConstraint("CK_DocumentNodes_DocType", "([kind] = 'FOLDER' AND [doc_type] IS NULL) OR ([kind] = 'PAGE' AND [doc_type] IN ('URD','BRD','SRS','SDS','ADR','UI_SPEC','TEST_PLAN','OTHER'))");
 
                             t.HasCheckConstraint("CK_DocumentNodes_Kind", "[kind] IN ('FOLDER','PAGE')");
 
@@ -2788,7 +2788,7 @@ namespace SSAM_Server.Data.Migrations
 
                     b.ToTable("ProjectSequences", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ProjectSequences_Scope", "[scope] IN ('ISSUE','TESTCASE','REQ','DOC_BRD','DOC_SRS','DOC_ADR','DOC_UI_SPEC','DOC_TEST_PLAN','DOC_OTHER')");
+                            t.HasCheckConstraint("CK_ProjectSequences_Scope", "[scope] IN ('ISSUE','TESTCASE','REQ','DOC_BRD','DOC_SRS','DOC_SDS','DOC_ADR','DOC_UI_SPEC','DOC_TEST_PLAN','DOC_OTHER')");
 
                             t.HasCheckConstraint("CK_ProjectSequences_Value", "[last_value] >= 0");
                         });

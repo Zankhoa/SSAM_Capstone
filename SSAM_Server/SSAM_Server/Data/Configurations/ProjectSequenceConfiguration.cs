@@ -12,7 +12,7 @@ public class ProjectSequenceConfiguration : IEntityTypeConfiguration<ProjectSequ
         {
             t.HasCheckConstraint(
                 "CK_ProjectSequences_Scope",
-                "[scope] IN ('ISSUE','TESTCASE','REQ','DOC_BRD','DOC_SRS','DOC_ADR','DOC_UI_SPEC','DOC_TEST_PLAN','DOC_OTHER')");
+                "[scope] IN ('ISSUE','TESTCASE','REQ','DOC_BRD','DOC_SRS','DOC_SDS','DOC_ADR','DOC_UI_SPEC','DOC_TEST_PLAN','DOC_OTHER')");
             t.HasCheckConstraint(
                 "CK_ProjectSequences_Value",
                 "[last_value] >= 0");
